@@ -1,0 +1,27 @@
+services:
+  code-atlas:
+    build: .
+    ports:
+      - "3001:3001"
+    environment:
+      - AI_PROVIDER=${AI_PROVIDER:-codex}
+      - AI_BASE_URL=${AI_BASE_URL:-}
+      - AI_API_KEY=${AI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-}
+      - AI_API_PROTOCOL=${AI_API_PROTOCOL:-}
+      - CODEX_MODEL=${CODEX_MODEL:-}
+      - CODEX_REASONING_EFFORT=${CODEX_REASONING_EFFORT:-low}
+      - CODEX_WORKSPACE_ROOT=/app
+      - CODEX_TIMEOUT_MS=${CODEX_TIMEOUT_MS:-180000}
+      - CODEX_TRANSPORT=${CODEX_TRANSPORT:-http}
+      - AI_CORE_SELECTION=${AI_CORE_SELECTION:-false}
+      - CACHE_STORAGE=${CACHE_STORAGE:-file}
+      - CODE_ATLAS_DATA_DIR=/app/data
+      - PORT=3001
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_MIRROR_URL=${GITHUB_MIRROR_URL:-https://ghfast.top/https://github.com}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+    volumes:
+      - ./data:/app/data
+    restart: unless-stopped

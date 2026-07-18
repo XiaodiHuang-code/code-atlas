@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Code Atlas">
+  <rect width="64" height="64" rx="17" fill="#151515"/>
+  <path d="M17.5 43.5C20.5 31.5 25.5 22 32 22s11.5 9.5 14.5 21.5M22.5 38.5h19" fill="none" stroke="#F4F4EF" stroke-width="4.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="32" cy="19" r="4" fill="#F4F4EF"/>
+  <circle cx="17" cy="45" r="4" fill="#78C69A"/>
+  <circle cx="47" cy="45" r="4" fill="#F4F4EF"/>
+</svg>

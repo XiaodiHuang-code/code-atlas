@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildCodexClientOptions, buildCodexThreadOptions } from './codex.js';
+import { buildOpenAIRequest } from './openai.js';
+import { buildCompatibleRequest } from './compatible.js';
+
+const featureOptions = { model: 'feature-default', temperature: 0.2, maxTokens: 500 };
+const messages = [{ role: 'user', content: 'hello' }];
+
+test('Codex uses its configured model instead of a feature default', () => {
+  const options = buildCodexThreadOptions(featureOptions, {
+    codexModel: 'configured-codex-model',
+    codexWorkingDirectory: '/tmp/workspace',
+    reasoningEffort: 'low',
+  });
+  assert.equal(options.model, 'configured-codex-model');
+  assert.equal(options.modelReasoningEffort, 'low');
+  assert.equal(options.sandboxMode, 'read-only');
+  assert.equal(options.networkAccessEnabled, false);
+});
+
+test('Codex only accepts its dedicated model configuration', () => {
+  const options = buildCodexThreadOptions(featureOptions, {
+    codexModel: 'gpt-5.4',
+    codexWorkingDirectory: '/tmp/workspace',
+    reasoningEffort: 'high',
+  });
+  assert.equal(options.model, 'gpt-5.4');
+  assert.equal(options.modelReasoningEffort, 'high');
+});
+
+test('API providers prefer the configured model over a feature default', () => {
+  const openai = buildOpenAIRequest(messages, featureOptions, { model: 'configured-openai-model', reasoningEffort: 'low' });
+  const compatible = buildCompatibleRequest(messages, featureOptions, { model: 'local-model', temperature: 0.7 }, false);
+  assert.equal(openai.model, 'configured-openai-model');
+  assert.deepEqual(openai.reasoning, { effort: 'low' });
+  assert.equal(compatible.model, 'local-model');
+});
+
+test('an explicit per-analysis model override wins without changing provider config', () => {
+  const openai = buildOpenAIRequest(messages, { ...featureOptions, modelOverride: 'analysis-large' }, { model: 'saved-small', reasoningEffort: 'low' });
+  const compatible = buildCompatibleRequest(messages, { ...featureOptions, modelOverride: 'analysis-large' }, { model: 'saved-small', temperature: 0.7 }, false);
+  const codex = buildCodexThreadOptions({ modelOverride: 'analysis-large' }, { codexModel: 'saved-small', reasoningEffort: 'low' });
+  assert.equal(openai.model, 'analysis-large');
+  assert.equal(compatible.model, 'analysis-large');
+  assert.equal(codex.model, 'analysis-large');
+});
+
+test('Codex defaults to ChatGPT-authenticated HTTP transport and can opt into websocket', () => {
+  const http = buildCodexClientOptions({ codexTransport: 'http' });
+  assert.equal(http.config.model_provider, 'openai_http');
+  assert.equal(http.config.model_providers.openai_http.requires_openai_auth, true);
+  assert.equal(http.config.model_providers.openai_http.supports_websockets, false);
+  assert.deepEqual(buildCodexClientOptions({ codexTransport: 'websocket' }), {});
+});

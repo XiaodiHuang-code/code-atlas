@@ -1,0 +1,16 @@
+.loading-screen { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 24px; color: var(--local-text); background: color-mix(in srgb,var(--local-bg) 94%,transparent); backdrop-filter: blur(16px); }
+.loading-panel { width: min(620px,100%); padding: 30px; border: 1px solid var(--local-border); border-radius: 20px; background: var(--local-panel); box-shadow: 0 28px 90px rgba(0,0,0,.24); }
+.loading-brand { display: flex; align-items: center; gap: 11px; color: var(--local-text); font-size: .88rem; font-weight: 650; }
+.loading-brand .brand-mark { border-radius: 11px; }
+.loading-copy { margin-top: 42px; }
+.loading-copy h2 { color: var(--local-text); font-size: clamp(1.3rem,3vw,1.8rem); font-weight: 580; letter-spacing: -.025em; }
+.loading-copy p { margin-top: 8px; color: var(--local-muted); font-size: .76rem; }
+.loading-track { height: 3px; margin: 28px 0 20px; overflow: hidden; border-radius: 9px; background: color-mix(in srgb,var(--local-border) 78%,transparent); }
+.loading-track span { display: block; height: 100%; border-radius: inherit; background: var(--local-accent); transition: width .35s ease; }
+.loading-steps { display: grid; grid-template-columns: repeat(4,1fr); gap: 8px; list-style: none; }
+.loading-steps li { display: grid; grid-template-columns: 25px minmax(0,1fr); align-items: center; gap: 7px; color: var(--local-muted); }
+.loading-steps li > span { width: 25px; height: 25px; display: grid; place-items: center; border: 1px solid var(--local-border); border-radius: 8px; background: var(--local-panel-2); }
+.loading-steps li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .63rem; }
+.loading-steps li.active { color: var(--local-text); }.loading-steps li.active > span { color: var(--local-accent); border-color: color-mix(in srgb,var(--local-accent) 50%,var(--local-border)); }
+.loading-steps li.done > span { color: var(--local-panel); border-color: var(--local-accent); background: var(--local-accent); }
+@media(max-width:560px){.loading-panel{padding:22px}.loading-steps{grid-template-columns:1fr 1fr}.loading-copy{margin-top:28px}}
