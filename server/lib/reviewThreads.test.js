@@ -4,7 +4,9 @@ import {
   appendReviewMessage,
   createManualReviewThread,
   createReviewThreadsFromFindings,
+  getReviewThreadLineage,
   getReviewThreadsForFile,
+  groupReviewThreadsByStartLine,
   hashFileContent,
   markReviewMessageFailed,
   mergeAIReviewThreads,
@@ -13,6 +15,7 @@ import {
   normalizeReviewSeverity,
   reconcileReviewThreadsForFile,
   setReviewThreadStatus,
+  setReviewThreadVerdict,
   supersedeMissingAIReviewThreads,
   upsertReviewThreads,
 } from '../../src/lib/reviewThreads.js';
@@ -45,6 +48,7 @@ test('manual comments become anchored user review threads', () => {
     startLine: 2,
     endLine: 3,
     content: '这里需要解释 value 的来源。',
+    sessionId: 'session-manual',
     createdAt: '2026-07-19T00:00:00.000Z',
   });
 
@@ -56,6 +60,13 @@ test('manual comments become anchored user review threads', () => {
   assert.equal(thread.severity, 'note');
   assert.equal(thread.category, 'discussion');
   assert.equal(thread.status, 'open');
+  assert.equal(thread.verdict, 'pending');
+  assert.equal(thread.sessionId, 'session-manual');
+  assert.deepEqual(thread.reviewedLocation, {
+    filePath: 'src/example.js', startLine: 2, endLine: 3,
+    selectedCode: 'const value = read();\nconsume(value);',
+    sourceHash: hashFileContent(fileContent),
+  });
   assert.equal(thread.stale, false);
   assert.deepEqual(thread.messages.map(({ id, role, content }) => ({ id, role, content })), [{
     id: 'message-1', role: 'user', content: '这里需要解释 value 的来源。',
@@ -68,10 +79,10 @@ test('AI findings become bounded, normalized assistant threads', () => {
     filePath: 'src/user.js',
     fileContent,
     reviewScope: 'selection',
+    sessionId: 'session-ai',
     createdAt: '2026-07-19T01:00:00.000Z',
     findings: [
       {
-        id: 'finding-1',
         startLine: 1,
         endLine: 99,
         severity: 'high',
@@ -87,22 +98,25 @@ test('AI findings become bounded, normalized assistant threads', () => {
   });
 
   assert.equal(threads.length, 1);
-  assert.equal(threads[0].id, 'finding-1');
+  assert.match(threads[0].id, /^thread_/);
   assert.deepEqual([threads[0].startLine, threads[0].endLine], [1, 3]);
   assert.equal(threads[0].selectedCode, fileContent);
   assert.equal(threads[0].severity, 'error');
   assert.equal(threads[0].category, 'correctness');
   assert.equal(threads[0].origin, 'ai');
   assert.equal(threads[0].reviewScope, 'selection');
+  assert.equal(threads[0].sessionId, 'session-ai');
+  assert.equal(threads[0].verdict, 'pending');
   assert.equal(threads[0].messages[0].role, 'assistant');
   assert.equal(threads[0].scenario, '用户不存在时');
 });
 
-test('rerunning AI review reuses matching threads without losing discussion state', () => {
+test('rerunning AI review creates a new occurrence and carries only human judgment', () => {
   const previous = {
     id: 'existing', filePath: 'src/a.js', startLine: 2, endLine: 2,
     origin: 'ai', reviewScope: 'file', category: 'correctness', title: 'Unchecked value',
     status: 'handled', createdAt: 1,
+    verdict: 'confirmed', verdictAt: 1, lineageId: 'lineage-1',
     messages: [
       { id: 'finding', role: 'assistant', content: 'Initial finding.' },
       { id: 'follow-up', role: 'user', content: 'Keep this discussion.' },
@@ -119,13 +133,16 @@ test('rerunning AI review reuses matching threads without losing discussion stat
   };
 
   const [merged] = mergeAIReviewThreads([previous], [incoming], 'file');
-  assert.equal(merged.id, 'existing');
-  assert.equal(merged.status, 'handled');
-  assert.equal(merged.createdAt, 1);
+  assert.equal(merged.id, 'new-id');
+  assert.equal(merged.previousThreadId, 'existing');
+  assert.equal(merged.lineageId, 'lineage-1');
+  assert.equal(merged.verdict, 'confirmed');
+  assert.equal(merged.verdictAt, 1);
+  assert.equal(merged.status, 'open');
+  assert.equal(merged.createdAt, 2);
   assert.equal(merged.explanation, 'Updated evidence.');
-  assert.equal(merged.messages[0].id, 'finding');
-  assert.equal(merged.messages[0].content, 'Replacement.');
-  assert.deepEqual(merged.messages[1], previous.messages[1]);
+  assert.deepEqual(merged.messages, incoming.messages);
+  assert.equal(previous.messages[1].content, 'Keep this discussion.');
 });
 
 test('missing findings become historical only within the rerun review session', () => {
@@ -185,13 +202,14 @@ test('file listing works for maps and arrays and orders open, handled, then stal
 test('collection updates are immutable and preserve array or by-file shapes', () => {
   const initialThread = {
     id: 'thread-1', filePath: 'src/a.js', startLine: 2, endLine: 2,
-    status: 'open', messages: [], createdAt: 1, updatedAt: 1,
+    origin: 'ai', status: 'open', messages: [], createdAt: 1, updatedAt: 1,
   };
   const byFile = { 'src/a.js': [initialThread], 'src/b.js': [] };
   const withMessage = appendReviewMessage(byFile, 'thread-1', {
     id: 'reply-1', role: 'assistant', content: '原因如下。', createdAt: 2,
   });
   const handled = setReviewThreadStatus(withMessage, 'thread-1', 'resolved', { updatedAt: 3 });
+  const confirmed = setReviewThreadVerdict(withMessage, 'thread-1', 'confirmed', { updatedAt: 3 });
   const failed = markReviewMessageFailed(withMessage, 'thread-1', 'reply-1', { updatedAt: 4 });
 
   assert.notEqual(withMessage, byFile);
@@ -199,6 +217,9 @@ test('collection updates are immutable and preserve array or by-file shapes', ()
   assert.equal(withMessage['src/a.js'][0].messages[0].content, '原因如下。');
   assert.equal(handled['src/a.js'][0].status, 'handled');
   assert.equal(handled['src/a.js'][0].updatedAt, 3);
+  assert.equal(handled['src/a.js'][0].handledAt, 3);
+  assert.equal(confirmed['src/a.js'][0].verdict, 'confirmed');
+  assert.equal(confirmed['src/a.js'][0].status, 'open');
   assert.equal(failed['src/a.js'][0].messages[0].failed, true);
   assert.equal(failed['src/a.js'][0].updatedAt, 4);
   assert.equal(handled['src/b.js'], byFile['src/b.js']);
@@ -230,6 +251,11 @@ test('source changes relocate only a unique selected-code match', () => {
   assert.deepEqual([moved['src/a.js'][0].startLine, moved['src/a.js'][0].endLine], [3, 4]);
   assert.equal(moved['src/a.js'][0].sourceHash, hashFileContent(movedContent));
   assert.equal(moved['src/a.js'][0].stale, false);
+  assert.deepEqual(
+    [moved['src/a.js'][0].reviewedLocation.startLine, moved['src/a.js'][0].reviewedLocation.endLine],
+    [2, 3],
+  );
+  assert.equal(moved['src/a.js'][0].reviewedLocation.sourceHash, hashFileContent(original));
 
   const ambiguousContent = [thread.selectedCode, thread.selectedCode].join('\n');
   const ambiguous = reconcileReviewThreadsForFile(collection, 'src/a.js', ambiguousContent);
@@ -251,4 +277,72 @@ test('restoring the exact source hash clears a stale marker', () => {
   const [restored] = reconcileReviewThreadsForFile([thread], 'src/a.js', content);
   assert.equal(restored.stale, false);
   assert.equal(restored.staleReason, null);
+});
+
+test('a relocated AI finding keeps its lineage and human verdict on rerun', () => {
+  const original = ['header();', 'const value = read();', 'consume(value);'].join('\n');
+  const [firstFinding] = createReviewThreadsFromFindings({
+    filePath: 'src/a.js',
+    fileContent: original,
+    findings: [{
+      startLine: 2,
+      endLine: 2,
+      severity: 'warning',
+      category: 'correctness',
+      title: 'Unchecked value',
+      explanation: 'The read can fail.',
+    }],
+    sessionId: 'session-1',
+    createdAt: 1,
+  });
+  const confirmed = setReviewThreadVerdict(
+    { 'src/a.js': [firstFinding] },
+    firstFinding.id,
+    'confirmed',
+    { updatedAt: 2 },
+  );
+  const movedContent = ['intro();', ...original.split('\n')].join('\n');
+  const relocated = reconcileReviewThreadsForFile(confirmed, 'src/a.js', movedContent);
+  const [rerunFinding] = createReviewThreadsFromFindings({
+    filePath: 'src/a.js',
+    fileContent: movedContent,
+    findings: [{
+      startLine: 3,
+      endLine: 3,
+      severity: 'warning',
+      category: 'correctness',
+      title: 'Unchecked value',
+      explanation: 'The read can fail.',
+    }],
+    sessionId: 'session-2',
+    createdAt: 3,
+  });
+  const [merged] = mergeAIReviewThreads(relocated['src/a.js'], [rerunFinding], 'file');
+
+  assert.equal(relocated['src/a.js'][0].findingKey, rerunFinding.findingKey);
+  assert.equal(merged.previousThreadId, firstFinding.id);
+  assert.equal(merged.lineageId, firstFinding.lineageId);
+  assert.equal(merged.verdict, 'confirmed');
+});
+
+test('line groups aggregate active comments and lineage follows previous occurrences', () => {
+  const previous = {
+    id: 'previous', filePath: 'src/a.js', startLine: 4, endLine: 4,
+    status: 'handled', severity: 'warning', messages: [],
+  };
+  const current = {
+    id: 'current', previousThreadId: 'previous', filePath: 'src/a.js', startLine: 4, endLine: 5,
+    status: 'open', severity: 'error', messages: [],
+  };
+  const stale = {
+    id: 'stale-group', filePath: 'src/a.js', startLine: 4, status: 'open', stale: true,
+  };
+  const collection = { 'src/a.js': [previous, current, stale] };
+  const groups = groupReviewThreadsByStartLine(collection['src/a.js']);
+
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].line, 4);
+  assert.equal(groups[0].count, 2);
+  assert.equal(groups[0].severity, 'error');
+  assert.deepEqual(getReviewThreadLineage(collection, 'current').map((thread) => thread.id), ['previous']);
 });

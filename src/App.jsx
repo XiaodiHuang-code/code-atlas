@@ -1,9 +1,10 @@
 import React from 'react';
-import { Star, AlertCircle, ArrowLeft, Compass, Settings, Network, Loader2, HardDrive, FolderOpen, GitBranch, Github } from 'lucide-react';
+import { Star, AlertCircle, ArrowLeft, Compass, Settings, Network, Loader2, HardDrive, FolderOpen, GitBranch, Github, ScanSearch } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import CodeEditor from './components/CodeEditor';
 import ChatSidebar from './components/ChatSidebar';
 import ReviewSidebar from './components/ReviewSidebar';
+import NewReviewBatchDialog from './components/NewReviewBatchDialog';
 import Tour from './components/Tour';
 import ResizeHandle from './components/ResizeHandle';
 import HomePage from './components/HomePage';
@@ -30,6 +31,8 @@ function App() {
   const a = useAppActions(s);
   const projectSummary = getProjectSummaryMetrics(s);
   const showAssistantSidebar = s.showChat || s.showReview;
+  const batchReviewRunning = s.batchReviewProgress?.status === 'running';
+  const reviewBusy = Boolean(s.reviewingFilePath || s.replyingReviewThreadId || batchReviewRunning);
   const setChatVisible = (next) => {
     const visible = typeof next === 'function' ? next(s.showChat) : next;
     s.setShowChat(visible);
@@ -133,6 +136,14 @@ function App() {
               <button className="project-action-button code-guide-btn" onClick={(event) => runProjectAction(event, () => s.setShowCodeGuide(true))} disabled={!s.fileOverviewData || s.fileOverviewData.loading}>
                 <Compass size={16} /> {t('codeGuide')}
               </button>
+              <button
+                className="project-action-button project-review-btn"
+                onClick={(event) => runProjectAction(event, a.openProjectReview)}
+                disabled={!a.reviewEligibleFilePaths.length}
+                title={t('reviewProjectHint')}
+              >
+                <ScanSearch size={16} /> {t('reviewProject')}
+              </button>
               <button className="project-action-button reset-btn" onClick={(event) => runProjectAction(event, () => a.handleReset(true))}><FolderOpen size={16} />{t('chooseAgain')}</button>
             </div>
           </div>
@@ -180,11 +191,21 @@ function App() {
               selectedReviewThread={a.selectedReviewThread}
               reviewNavigationNonce={s.reviewNavigationNonce}
               reviewing={s.reviewingFilePath === a.currentFilePath}
-              reviewBusy={Boolean(s.reviewingFilePath || s.replyingReviewThreadId)}
-              onToggleReview={s.showReview ? a.closeReview : a.openReview}
+              reviewBusy={reviewBusy}
+              replyingReviewThreadId={s.replyingReviewThreadId}
+              reviewReplyDrafts={s.reviewReplyDrafts}
+              onToggleReview={() => {
+                if (s.showReview && s.reviewPanelMode === 'file') a.closeReview();
+                else a.openReview('file');
+              }}
               onAddReviewComment={a.beginManualReviewComment}
               onReviewSelection={a.runSelectionReview}
               onSelectReviewThread={a.selectReviewThread}
+              onOpenReviewThread={a.selectReviewThread}
+              onReplyReviewThread={a.replyToReviewThread}
+              onSetReviewReplyDraft={a.setReviewReplyDraft}
+              onSetReviewVerdict={a.setReviewVerdict}
+              onToggleReviewHandled={a.toggleReviewThreadHandled}
             />
 
             {showAssistantSidebar && <ResizeHandle position="right" onResize={s.setChatWidth} minWidth={300} maxWidth={600} />}
@@ -197,6 +218,7 @@ function App() {
               currentFilePath={a.currentFilePath}
               onSelectHistory={a.handleFileClick}
             />
+            {s.showReview && <button type="button" className="review-mobile-backdrop" onClick={a.closeReview} aria-label={t('closeReview')} />}
             <ReviewSidebar
               show={s.showReview}
               onClose={a.closeReview}
@@ -206,15 +228,16 @@ function App() {
               summary={a.currentReviewSummary}
               selectedThreadId={s.selectedReviewThreadId}
               onSelectThread={a.selectReviewThread}
-              onJumpToThread={a.selectReviewThread}
+              onJumpToThread={a.navigateToReviewThread}
               onReply={a.replyToReviewThread}
               onToggleHandled={a.toggleReviewThreadHandled}
-              replyInput={s.reviewReplyInput}
-              setReplyInput={s.setReviewReplyInput}
+              onSetVerdict={a.setReviewVerdict}
+              replyDrafts={s.reviewReplyDrafts}
+              setReplyDraft={a.setReviewReplyDraft}
               replying={Boolean(s.replyingReviewThreadId)}
               replyingThreadId={s.replyingReviewThreadId}
               reviewing={s.reviewingFilePath === a.currentFilePath}
-              reviewBusy={Boolean(s.reviewingFilePath || s.replyingReviewThreadId)}
+              reviewBusy={reviewBusy}
               reviewDisabled={s.loadingFilePath === a.currentFilePath || /^(?:\/\/|#)\s*加载/.test(s.codeFiles[s.activeFileIndex]?.content || '')}
               onRunFileReview={a.runFileReview}
               error={s.reviewError}
@@ -223,6 +246,18 @@ function App() {
               setManualCommentInput={s.setManualCommentInput}
               onSubmitManualComment={a.submitManualReviewComment}
               onCancelManualComment={a.cancelManualReviewComment}
+              panelMode={s.reviewPanelMode}
+              onPanelModeChange={s.setReviewPanelMode}
+              sessions={s.reviewSessions}
+              selectedSessionId={s.selectedReviewSessionId}
+              onSelectSession={s.setSelectedReviewSessionId}
+              threadsByFile={s.reviewThreadsByFile}
+              batchProgress={s.batchReviewProgress}
+              onNewBatch={() => s.setShowNewReviewBatch(true)}
+              onCancelBatch={a.cancelReviewBatch}
+              onOpenProjectFile={a.openReviewProjectFile}
+              onNextOpen={a.openNextReviewThread}
+              onExport={a.exportReviewSession}
             />
           </div>
         </section>
@@ -314,6 +349,16 @@ function App() {
         onClose={() => s.setShowCacheManager(false)}
         onOpenProject={a.handleOpenCachedProject}
         onDeleted={(id) => { if (id === s.projectCacheKey) s.setProjectCacheKey(null); }}
+      />
+
+      <NewReviewBatchDialog
+        show={s.showNewReviewBatch}
+        onClose={() => s.setShowNewReviewBatch(false)}
+        coreFiles={a.reviewCoreFilePaths}
+        allFiles={a.reviewEligibleFilePaths}
+        onStart={a.startReviewBatch}
+        busy={reviewBusy}
+        maxFiles={12}
       />
 
     </div>

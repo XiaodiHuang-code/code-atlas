@@ -74,8 +74,8 @@ export async function analyzeLocalProject(project) {
   return data;
 }
 
-export async function getFileContent(owner, repo, filePath, branch) {
-  const response = await fetch(`${API_BASE}/api/file/content?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&branch=${encodeURIComponent(branch)}`);
+export async function getFileContent(owner, repo, filePath, branch, signal) {
+  const response = await fetch(`${API_BASE}/api/file/content?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&branch=${encodeURIComponent(branch)}`, { signal });
   const data = await response.json();
   
   if (data.error) {
@@ -207,17 +207,21 @@ export async function reviewCode({
   language = 'zh',
   scope,
   context,
+  signal,
 }) {
   const response = await fetch(`${API_BASE}/api/review/file`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({ filePath, fileContent, repoName, language, scope, context }),
+    signal,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) throw new Error(data.error || 'AI code review failed');
   return {
     summary: typeof data.summary === 'string' ? data.summary : '',
     findings: Array.isArray(data.findings) ? data.findings : [],
+    provider: typeof data.reviewMeta?.provider === 'string' ? data.reviewMeta.provider : '',
+    model: typeof data.reviewMeta?.model === 'string' ? data.reviewMeta.model : '',
   };
 }
 

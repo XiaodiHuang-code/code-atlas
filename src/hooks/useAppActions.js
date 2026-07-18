@@ -18,14 +18,36 @@ import {
   appendReviewMessage,
   createManualReviewThread,
   createReviewThreadsFromFindings,
+  getReviewThreadLineage,
   getReviewThreadsForFile,
+  hashFileContent,
   markReviewMessageFailed,
   mergeAIReviewThreads,
   reconcileReviewThreadsForFile,
   setReviewThreadStatus,
+  setReviewThreadVerdict,
   supersedeMissingAIReviewThreads,
   upsertReviewThreads,
 } from '../lib/reviewThreads';
+import {
+  REVIEW_SCHEMA_VERSION,
+  addReviewSession,
+  cancelReviewSession,
+  createReviewSession,
+  finalizeReviewSession,
+  migrateReviewState,
+  updateReviewSessionTarget,
+} from '../lib/reviewSessions';
+import {
+  MAX_BATCH_FILES,
+  expandReviewBatchScope,
+  runReviewBatchQueue,
+} from '../lib/reviewBatch';
+import {
+  buildReviewReport,
+  serializeReviewReportJSON,
+  serializeReviewReportMarkdown,
+} from '../lib/reviewReport';
 
 /**
  * App 组件的所有 actions / effects / handlers
@@ -35,12 +57,17 @@ export function useAppActions(s) {
   const reviewRequestSequenceRef = useRef(0);
   const replyRequestSequenceRef = useRef(0);
   const reviewOperationRef = useRef(null);
+  const batchAbortRef = useRef(null);
   const projectKeyRef = useRef(s.projectCacheKey);
   const codeFilesRef = useRef(s.codeFiles);
+  const fileContentsRef = useRef(s.fileContents);
   const reviewThreadsRef = useRef(s.reviewThreadsByFile);
+  const reviewSessionsRef = useRef(s.reviewSessions);
   projectKeyRef.current = s.projectCacheKey;
   codeFilesRef.current = s.codeFiles;
+  fileContentsRef.current = s.fileContents;
   reviewThreadsRef.current = s.reviewThreadsByFile;
+  reviewSessionsRef.current = s.reviewSessions;
   // ---- 引导步骤定义 ----
   const tourSteps = [
     { ref: s.sidebarRef, title: t('tourFilesTitle'), desc: t('tourFilesDesc'), position: 'right' },
@@ -51,6 +78,8 @@ export function useAppActions(s) {
 
   // ---- 重置项目状态 ----
   const resetProjectState = useCallback(() => {
+    batchAbortRef.current?.abort('project-changed');
+    batchAbortRef.current = null;
     reviewRequestSequenceRef.current += 1;
     replyRequestSequenceRef.current += 1;
     reviewOperationRef.current = null;
@@ -65,13 +94,18 @@ export function useAppActions(s) {
     s.setShowChat(false);
     s.setChatInput('');
     s.setShowReview(false);
+    s.setReviewPanelMode('file');
     s.setReviewThreadsByFile({});
     s.setReviewSummariesByFile({});
+    s.setReviewSessions([]);
+    s.setSelectedReviewSessionId(null);
+    s.setShowNewReviewBatch(false);
+    s.setBatchReviewProgress(null);
     s.setSelectedReviewThreadId(null);
     s.setReviewNavigationNonce(0);
     s.setReviewDraftSelection(null);
     s.setManualCommentInput('');
-    s.setReviewReplyInput('');
+    s.setReviewReplyDrafts({});
     s.setReviewingFilePath(null);
     s.setReplyingReviewThreadId(null);
     s.setReviewError('');
@@ -171,11 +205,18 @@ export function useAppActions(s) {
     ? `${t(currentReviewSummaryRecord.scope === 'selection' ? 'reviewLatestSelectionSummary' : 'reviewLatestFileSummary')}: ${currentReviewSummaryRecord.summary}`
     : '';
 
-  const openReview = () => {
+  const allReviewThreads = Object.values(s.reviewThreadsByFile || {}).flatMap((threads) => (
+    Array.isArray(threads) ? threads : []
+  ));
+
+  const openReview = (mode = 'file') => {
     s.setShowReview(true);
     s.setShowChat(false);
+    s.setReviewPanelMode(mode === 'project' ? 'project' : 'file');
     s.setReviewError('');
   };
+
+  const openProjectReview = () => openReview('project');
 
   const closeReview = () => {
     s.setShowReview(false);
@@ -186,19 +227,48 @@ export function useAppActions(s) {
   const selectReviewThread = (threadOrId) => {
     const id = typeof threadOrId === 'string' ? threadOrId : threadOrId?.id;
     if (!id) return;
-    openReview();
-    if (id !== s.selectedReviewThreadId) s.setReviewReplyInput('');
+    openReview('file');
     s.setSelectedReviewThreadId(id);
+  };
+
+  const navigateToReviewThread = async (threadOrId) => {
+    const thread = typeof threadOrId === 'string'
+      ? allReviewThreads.find((item) => item?.id === threadOrId)
+      : threadOrId;
+    if (!thread?.id || !thread.filePath) return;
+    if (thread.filePath !== currentFilePath) await handleFileClick(thread.filePath);
+    requestAnimationFrame(() => {
+      openReview('file');
+      s.setSelectedReviewThreadId(thread.id);
+      s.setReviewNavigationNonce((value) => value + 1);
+    });
+  };
+
+  const setReviewReplyDraft = (threadId, value) => {
+    if (!threadId) return;
+    s.setReviewReplyDrafts((current) => ({ ...current, [threadId]: value }));
+  };
+
+  const selectedReviewReplyDraft = selectedReviewThread
+    ? (s.reviewReplyDrafts[selectedReviewThread.id] || '')
+    : '';
+
+  const navigateSelectedReviewThread = () => {
+    if (!selectedReviewThread) return;
     s.setReviewNavigationNonce((value) => value + 1);
   };
 
   const beginManualReviewComment = (selection) => {
-    if (!currentFilePath || !selection?.selectedCode?.trim()) return;
-    openReview();
+    const file = s.codeFiles[s.activeFileIndex];
+    if (!currentFilePath || !file || !selection) return;
+    const startLine = Math.max(1, Number(selection.startLine) || 1);
+    const endLine = Math.max(startLine, Number(selection.endLine) || startLine);
+    const selectedCode = selection.selectedCode || file.content.split('\n').slice(startLine - 1, endLine).join('\n');
+    if (!selectedCode.trim()) return;
+    openReview('file');
     s.setSelectedReviewThreadId(null);
-    s.setReviewReplyInput('');
     s.setManualCommentInput('');
-    s.setReviewDraftSelection({ ...selection, filePath: currentFilePath });
+    s.setReviewDraftSelection({ ...selection, startLine, endLine, selectedCode, filePath: currentFilePath });
   };
 
   const cancelManualReviewComment = () => {
@@ -211,6 +281,8 @@ export function useAppActions(s) {
     const file = s.codeFiles.find((item) => item.path === draft?.filePath);
     if (!draft || !file || !content?.trim()) return;
     try {
+      const selectedSession = s.reviewSessions.find((session) => session.id === s.selectedReviewSessionId);
+      const belongsToSelectedSession = selectedSession?.targets?.some((target) => target.filePath === file.path);
       const thread = createManualReviewThread({
         filePath: file.path,
         fileContent: file.content,
@@ -218,6 +290,7 @@ export function useAppActions(s) {
         endLine: draft.endLine,
         selectedCode: draft.selectedCode,
         content,
+        sessionId: belongsToSelectedSession ? selectedSession.id : null,
       });
       s.setReviewThreadsByFile((current) => upsertReviewThreads(current, thread));
       s.setSelectedReviewThreadId(thread.id);
@@ -255,7 +328,6 @@ export function useAppActions(s) {
       return;
     }
     const requestId = ++reviewRequestSequenceRef.current;
-    reviewOperationRef.current = { type: 'review', id: requestId };
     const requestedProjectKey = s.projectCacheKey;
     const requestedSourceContent = file.content;
     const requestIsCurrent = () => {
@@ -264,10 +336,30 @@ export function useAppActions(s) {
       return Boolean(latestFile) && latestFile.content === requestedSourceContent;
     };
     const reviewScope = scope ? 'selection' : 'file';
-    openReview();
+    const sourceHash = hashFileContent(file.content);
+    const session = createReviewSession({
+      title: language === 'en'
+        ? `${scope ? 'Selection' : 'File'} review · ${requestedPath.split('/').pop()}`
+        : `${scope ? '选区' : '文件'}审查 · ${requestedPath.split('/').pop()}`,
+      scope: reviewScope,
+      language,
+      projectRef: requestedProjectKey,
+      targets: [{
+        filePath: requestedPath,
+        scope: reviewScope,
+        startLine: scope?.startLine,
+        endLine: scope?.endLine,
+        selectedCode: scope?.selectedCode,
+        sourceHash,
+        status: 'running',
+      }],
+    });
+    reviewOperationRef.current = { type: 'review', id: requestId, sessionId: session.id };
+    s.setReviewSessions((current) => addReviewSession(current, session));
+    s.setSelectedReviewSessionId(session.id);
+    openReview('file');
     s.setReviewDraftSelection(null);
     s.setManualCommentInput('');
-    s.setReviewReplyInput('');
     s.setReviewError('');
     s.setReviewingFilePath(requestedPath);
     try {
@@ -285,23 +377,34 @@ export function useAppActions(s) {
         findings: result.findings,
         reviewScope,
         reviewTarget: scope,
+        sessionId: session.id,
+        provider: result.provider,
+        model: result.model,
       });
       if (!requestIsCurrent()) {
         if (reviewRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
           s.setReviewError(t('reviewSourceChangedDuringRun'));
+          s.setReviewSessions((current) => finalizeReviewSession(updateReviewSessionTarget(
+            current,
+            session.id,
+            requestedPath,
+            { status: 'failed', error: t('reviewSourceChangedDuringRun') },
+          ), session.id, { error: t('reviewSourceChangedDuringRun') }));
         }
         return;
       }
-      const identifiedThreads = mergeAIReviewThreads(currentReviewThreads, createdThreads, reviewScope);
+      const existingAtCommit = Array.isArray(reviewThreadsRef.current?.[requestedPath])
+        ? reviewThreadsRef.current[requestedPath]
+        : currentReviewThreads;
+      const identifiedThreads = mergeAIReviewThreads(existingAtCommit, createdThreads, reviewScope);
       s.setReviewThreadsByFile((current) => {
         if (!requestIsCurrent()) return current;
         const existing = Array.isArray(current?.[requestedPath]) ? current[requestedPath] : [];
-        const mergedThreads = mergeAIReviewThreads(existing, identifiedThreads, reviewScope);
-        const historicalThreads = supersedeMissingAIReviewThreads(existing, mergedThreads, {
+        const historicalThreads = supersedeMissingAIReviewThreads(existing, identifiedThreads, {
           reviewScope,
           reviewTarget: scope,
         });
-        return upsertReviewThreads({ ...current, [requestedPath]: historicalThreads }, mergedThreads);
+        return upsertReviewThreads({ ...current, [requestedPath]: historicalThreads }, identifiedThreads);
       });
       s.setReviewSummariesByFile((current) => requestIsCurrent() ? ({
         ...current,
@@ -310,8 +413,26 @@ export function useAppActions(s) {
           scope: reviewScope,
           findingCount: createdThreads.length,
           reviewedAt: new Date().toISOString(),
+          sessionId: session.id,
+          provider: result.provider,
+          model: result.model,
         },
       }) : current);
+      s.setReviewSessions((current) => finalizeReviewSession(updateReviewSessionTarget(
+        current,
+        session.id,
+        requestedPath,
+        {
+          status: 'completed',
+          summary: result.summary,
+          findingCount: identifiedThreads.length,
+          threadIds: identifiedThreads.map((thread) => thread.id),
+          resultSnapshot: { summary: result.summary, findings: result.findings },
+          provider: result.provider,
+          model: result.model,
+          sourceHash,
+        },
+      ), session.id));
       if (requestIsCurrent() && currentFilePathRef.current === requestedPath) {
         s.setSelectedReviewThreadId(identifiedThreads[0]?.id || null);
         if (identifiedThreads[0]) s.setReviewNavigationNonce((value) => value + 1);
@@ -320,6 +441,12 @@ export function useAppActions(s) {
       if (reviewRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
         s.setReviewError(error.message || t('reviewFailed'));
       }
+      s.setReviewSessions((current) => finalizeReviewSession(updateReviewSessionTarget(
+        current,
+        session.id,
+        requestedPath,
+        { status: 'failed', error: error.message || t('reviewFailed') },
+      ), session.id, { error: error.message || t('reviewFailed') }));
     } finally {
       if (reviewRequestSequenceRef.current === requestId) {
         s.setReviewingFilePath((current) => current === requestedPath ? null : current);
@@ -361,8 +488,8 @@ export function useAppActions(s) {
   };
 
   const replyToReviewThread = async (threadId, directMessage) => {
-    const message = directMessage?.trim() || s.reviewReplyInput.trim();
-    const thread = currentReviewThreads.find((item) => item.id === threadId);
+    const message = directMessage?.trim() || (s.reviewReplyDrafts[threadId] || '').trim();
+    const thread = allReviewThreads.find((item) => item.id === threadId);
     const file = s.codeFiles.find((item) => item.path === thread?.filePath);
     if (!thread || !file || !message || reviewOperationRef.current || s.replyingReviewThreadId || s.reviewingFilePath) return;
     if (thread.stale) {
@@ -398,15 +525,20 @@ export function useAppActions(s) {
         role: 'user', content: message,
       }, { reopen: true }));
     };
-    s.setReviewReplyInput('');
+    setReviewReplyDraft(threadId, '');
     s.setReviewError('');
     s.setReplyingReviewThreadId(threadId);
     try {
+      const lineage = getReviewThreadLineage(reviewThreadsRef.current, threadId);
+      const threadWithLineageContext = lineage.length ? {
+        ...thread,
+        messages: [...lineage.flatMap((item) => item.messages || []), ...(thread.messages || [])],
+      } : thread;
       const response = await replyToReview({
         filePath: file.path,
         fileContent: file.content,
         repoName: s.selectedRepo?.full_name || s.selectedRepo?.name || s.repoData?.repoName || 'current project',
-        thread,
+        thread: threadWithLineageContext,
         message,
         language,
       }, (partialContent) => {
@@ -433,10 +565,11 @@ export function useAppActions(s) {
       }
     } catch (error) {
       if (replyRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
-        if (!userMessageCommitted) s.setReviewReplyInput(message);
+        if (!userMessageCommitted) setReviewReplyDraft(threadId, message);
         else s.setReviewThreadsByFile((current) => markReviewMessageFailed(current, threadId, replyId));
         s.setReviewError(error.message || t('reviewReplyFailed'));
       }
+      return false;
     } finally {
       if (replyRequestSequenceRef.current === requestId) {
         s.setReplyingReviewThreadId((current) => current === threadId ? null : current);
@@ -445,10 +578,11 @@ export function useAppActions(s) {
         reviewOperationRef.current = null;
       }
     }
+    return true;
   };
 
   const toggleReviewThreadHandled = (threadId) => {
-    const thread = currentReviewThreads.find((item) => item.id === threadId);
+    const thread = allReviewThreads.find((item) => item.id === threadId);
     if (!thread) return;
     s.setReviewThreadsByFile((current) => setReviewThreadStatus(
       current,
@@ -457,11 +591,16 @@ export function useAppActions(s) {
     ));
   };
 
+  const setReviewVerdict = (threadId, verdict) => {
+    const thread = allReviewThreads.find((item) => item.id === threadId);
+    if (!thread || thread.origin !== 'ai' || thread.stale || thread.superseded) return;
+    s.setReviewThreadsByFile((current) => setReviewThreadVerdict(current, threadId, verdict));
+  };
+
   useEffect(() => {
     s.setSelectedReviewThreadId(null);
     s.setReviewDraftSelection(null);
     s.setManualCommentInput('');
-    s.setReviewReplyInput('');
     s.setReviewError('');
   }, [currentFilePath]);
 
@@ -515,6 +654,7 @@ export function useAppActions(s) {
   const restoreCachedProject = (cached, fallbackRepo) => {
     const snapshot = cached?.snapshot;
     if (!snapshot) return false;
+    const migratedReview = migrateReviewState(snapshot, { restoredAt: new Date().toISOString() });
     resetProjectState();
     s.setSelectedRepo(snapshot.selectedRepo || fallbackRepo);
     s.setRepoData(snapshot.repoData);
@@ -526,8 +666,13 @@ export function useAppActions(s) {
       aiDescriptionStatus: cachedOverview.aiDescriptionStatus === 'loading' ? 'pending' : cachedOverview.aiDescriptionStatus,
     } : null);
     s.setChatHistories(snapshot.chatHistories || {});
-    s.setReviewThreadsByFile(snapshot.reviewThreadsByFile || {});
-    s.setReviewSummariesByFile(snapshot.reviewSummariesByFile || {});
+    s.setReviewThreadsByFile(migratedReview.reviewThreadsByFile);
+    s.setReviewSummariesByFile(migratedReview.reviewSummariesByFile);
+    s.setReviewSessions(migratedReview.reviewSessions);
+    s.setSelectedReviewSessionId(
+      [...migratedReview.reviewSessions]
+        .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0))[0]?.id || null,
+    );
     s.setFileExplanations(snapshot.fileExplanations || {});
     s.setCallTreeData(snapshot.callTreeData || null);
     s.setActiveFileIndex(Math.min(snapshot.activeFileIndex || 0, Math.max(0, (snapshot.codeFiles?.length || 1) - 1)));
@@ -632,8 +777,10 @@ export function useAppActions(s) {
           fileContents: s.fileContents,
           fileOverviewData: s.fileOverviewData,
           chatHistories: s.chatHistories,
+          reviewSchemaVersion: REVIEW_SCHEMA_VERSION,
           reviewThreadsByFile: s.reviewThreadsByFile,
           reviewSummariesByFile: s.reviewSummariesByFile,
+          reviewSessions: s.reviewSessions,
           fileExplanations: s.fileExplanations,
           callTreeData: s.callTreeData,
           activeFileIndex: s.activeFileIndex,
@@ -643,7 +790,7 @@ export function useAppActions(s) {
     return () => clearTimeout(timer);
   }, [
     s.projectCacheKey, s.selectedRepo, s.loading, s.repoData, s.codeFiles, s.fileContents,
-    s.fileOverviewData, s.chatHistories, s.reviewThreadsByFile, s.reviewSummariesByFile,
+    s.fileOverviewData, s.chatHistories, s.reviewThreadsByFile, s.reviewSummariesByFile, s.reviewSessions,
     s.fileExplanations, s.callTreeData, s.activeFileIndex,
   ]);
 
@@ -681,12 +828,19 @@ export function useAppActions(s) {
   }, [s.selectedRepo, s.showHomePage]);
 
   // ---- 文件点击 ----
-  const loadFileSource = async (filePath) => {
-    if (Object.prototype.hasOwnProperty.call(s.fileContents, filePath)) return s.fileContents[filePath];
-    const opened = s.codeFiles.find((file) => file.path === filePath && !/^(?:\/\/|#)\s*加载/.test(file.content || ''));
+  const loadFileSource = async (filePath, signal) => {
+    if (Object.prototype.hasOwnProperty.call(fileContentsRef.current, filePath)) return fileContentsRef.current[filePath];
+    const opened = codeFilesRef.current.find((file) => file.path === filePath && !/^(?:\/\/|#)\s*加载/.test(file.content || ''));
     if (opened?.content) return opened.content;
     if (s.selectedRepo?.isLocal) throw new Error(`“${filePath}”没有可读取的源码内容`);
-    const content = await getFileContent(s.selectedRepo.owner.login, s.selectedRepo.name, filePath, s.repoData.defaultBranch);
+    const content = await getFileContent(
+      s.selectedRepo.owner.login,
+      s.selectedRepo.name,
+      filePath,
+      s.repoData.defaultBranch,
+      signal,
+    );
+    fileContentsRef.current = { ...fileContentsRef.current, [filePath]: content };
     s.setFileContents((current) => ({ ...current, [filePath]: content }));
     return content;
   };
@@ -730,6 +884,314 @@ export function useAppActions(s) {
     } finally {
       s.setLoadingFilePath(null);
     }
+  };
+
+  const normalizeReviewPath = (item) => typeof item === 'string' ? item : item?.path;
+  const reviewSourcePattern = /\.(?:pyi?|[cm]?[jt]sx?|vue|svelte|go|rs|java|kts?|c|cc|cpp|cxx|h|hh|hpp|css|scss|sass|less|ya?ml|sh|bash|zsh|fish|lua|rb|php|swift|cs|fsx?|dart|scala|exs?|hs|clj|cljs|r|sql|proto|sol)$/i;
+  const reviewEligibleFilePaths = [...new Set((
+    s.fileOverviewData?.files
+    || s.fileOverviewData?.allPyFiles
+    || s.repoData?.allFiles
+    || s.codeFiles
+  ).map(normalizeReviewPath).filter((path) => path && reviewSourcePattern.test(path)))];
+  const reviewCoreFilePaths = [...new Set((
+    s.fileOverviewData?.coreFiles
+    || s.repoData?.coreFiles
+    || s.codeFiles.map((file) => file.path)
+  ).map(normalizeReviewPath).filter((path) => path && reviewEligibleFilePaths.includes(path)))];
+
+  const updateBatchProgressFile = (sessionId, filePath, patch = {}) => {
+    s.setBatchReviewProgress((current) => {
+      if (!current || current.sessionId !== sessionId) return current;
+      const files = {
+        ...(current.files || {}),
+        [filePath]: { ...(current.files?.[filePath] || {}), ...patch },
+      };
+      const terminal = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
+      const completed = Object.values(files).filter((file) => terminal.has(file.status)).length;
+      return { ...current, files, completed, settled: completed, currentFile: filePath };
+    });
+  };
+
+  const startReviewBatch = async (selection) => {
+    if (reviewOperationRef.current || s.reviewingFilePath || s.replyingReviewThreadId) return false;
+    let filePaths;
+    try {
+      filePaths = expandReviewBatchScope({
+        type: selection?.scope === 'core' ? 'core' : 'custom',
+        paths: selection?.filePaths,
+      }, {
+        eligiblePaths: reviewEligibleFilePaths,
+        corePaths: reviewCoreFilePaths,
+        maxFiles: MAX_BATCH_FILES,
+      });
+    } catch (error) {
+      s.setReviewError(error.message || (language === 'en' ? 'Invalid review scope' : '审查范围无效'));
+      return false;
+    }
+
+    const requestId = ++reviewRequestSequenceRef.current;
+    const requestedProjectKey = s.projectCacheKey;
+    const session = createReviewSession({
+      title: language === 'en'
+        ? `Project review · ${filePaths.length} files`
+        : `项目审查 · ${filePaths.length} 个文件`,
+      scope: 'project',
+      language,
+      projectRef: requestedProjectKey,
+      targets: filePaths.map((filePath) => ({ filePath, scope: 'file', status: 'queued' })),
+    });
+    const controller = new AbortController();
+    batchAbortRef.current = controller;
+    reviewOperationRef.current = { type: 'batch', id: requestId, sessionId: session.id };
+    s.setReviewSessions((current) => addReviewSession(current, session));
+    s.setSelectedReviewSessionId(session.id);
+    s.setBatchReviewProgress({
+      sessionId: session.id,
+      status: 'running',
+      total: filePaths.length,
+      completed: 0,
+      settled: 0,
+      succeeded: 0,
+      failed: 0,
+      cancelled: 0,
+      currentFile: '',
+      files: Object.fromEntries(filePaths.map((filePath) => [filePath, { status: 'queued' }])),
+    });
+    s.setShowNewReviewBatch(false);
+    s.setReviewError('');
+    openReview('project');
+
+    const projectIsCurrent = () => (
+      projectKeyRef.current === requestedProjectKey
+      && reviewRequestSequenceRef.current === requestId
+      && !controller.signal.aborted
+    );
+
+    try {
+      const result = await runReviewBatchQueue(filePaths, async (filePath, { signal }) => {
+        if (!projectIsCurrent()) throw signal.reason || new DOMException('Review cancelled', 'AbortError');
+        s.setReviewSessions((current) => updateReviewSessionTarget(
+          current,
+          session.id,
+          filePath,
+          { status: 'running' },
+        ));
+        updateBatchProgressFile(session.id, filePath, { status: 'running', startedAt: new Date().toISOString() });
+
+        try {
+          const fileContent = await loadFileSource(filePath, signal);
+          const lineCount = fileContent.split(/\r?\n/).length;
+          if (fileContent.length > 80_000 || lineCount > 4_000) {
+            throw new Error(language === 'en'
+              ? 'File exceeds the per-file review limit (80,000 characters / 4,000 lines)'
+              : '文件超过单文件审查上限（80,000 字符 / 4,000 行）');
+          }
+          const sourceHash = hashFileContent(fileContent);
+          const reviewResult = await reviewCode({
+            filePath,
+            fileContent,
+            repoName: s.selectedRepo?.full_name || s.selectedRepo?.name || s.repoData?.repoName || 'current project',
+            language,
+            context: reviewContextForFile(filePath),
+            signal,
+          });
+          if (!projectIsCurrent()) throw signal.reason || new DOMException('Review cancelled', 'AbortError');
+          const latestKnownContent = fileContentsRef.current[filePath]
+            ?? codeFilesRef.current.find((file) => file.path === filePath)?.content;
+          if (typeof latestKnownContent === 'string' && hashFileContent(latestKnownContent) !== sourceHash) {
+            throw new Error(language === 'en'
+              ? 'Source changed while this file was being reviewed'
+              : '审查期间源码发生变化，结果未写入');
+          }
+
+          const incomingThreads = createReviewThreadsFromFindings({
+            filePath,
+            fileContent,
+            findings: reviewResult.findings,
+            reviewScope: 'file',
+            sessionId: session.id,
+            provider: reviewResult.provider,
+            model: reviewResult.model,
+          });
+          const existing = Array.isArray(reviewThreadsRef.current?.[filePath])
+            ? reviewThreadsRef.current[filePath]
+            : [];
+          const identifiedThreads = mergeAIReviewThreads(existing, incomingThreads, 'file');
+          s.setReviewThreadsByFile((current) => {
+            if (!projectIsCurrent()) return current;
+            const currentFileThreads = Array.isArray(current?.[filePath]) ? current[filePath] : [];
+            const historical = supersedeMissingAIReviewThreads(currentFileThreads, identifiedThreads, {
+              reviewScope: 'file',
+            });
+            const next = upsertReviewThreads({ ...current, [filePath]: historical }, identifiedThreads);
+            reviewThreadsRef.current = next;
+            return next;
+          });
+          s.setReviewSummariesByFile((current) => ({
+            ...current,
+            [filePath]: {
+              summary: reviewResult.summary,
+              scope: 'file',
+              findingCount: identifiedThreads.length,
+              reviewedAt: new Date().toISOString(),
+              sessionId: session.id,
+              provider: reviewResult.provider,
+              model: reviewResult.model,
+            },
+          }));
+          s.setReviewSessions((current) => updateReviewSessionTarget(
+            current,
+            session.id,
+            filePath,
+            {
+              status: 'completed',
+              summary: reviewResult.summary,
+              findingCount: identifiedThreads.length,
+              threadIds: identifiedThreads.map((thread) => thread.id),
+              resultSnapshot: { summary: reviewResult.summary, findings: reviewResult.findings },
+              provider: reviewResult.provider,
+              model: reviewResult.model,
+              sourceHash,
+            },
+          ));
+          updateBatchProgressFile(session.id, filePath, {
+            status: 'completed',
+            completedAt: new Date().toISOString(),
+            findingCount: identifiedThreads.length,
+          });
+          return { filePath, findingCount: identifiedThreads.length };
+        } catch (error) {
+          if (!signal.aborted && projectKeyRef.current === requestedProjectKey) {
+            s.setReviewSessions((current) => updateReviewSessionTarget(
+              current,
+              session.id,
+              filePath,
+              { status: 'failed', error: error.message || String(error) },
+            ));
+            updateBatchProgressFile(session.id, filePath, {
+              status: 'failed',
+              error: error.message || String(error),
+              completedAt: new Date().toISOString(),
+            });
+          }
+          throw error;
+        }
+      }, {
+        signal: controller.signal,
+        onItemStart: ({ item }) => updateBatchProgressFile(session.id, item, { status: 'running' }),
+        onProgress: (progress) => {
+          s.setBatchReviewProgress((current) => current?.sessionId === session.id ? {
+            ...current,
+            settled: progress.settled,
+            completed: progress.settled,
+            succeeded: progress.succeeded,
+            failed: progress.failed,
+            cancelled: progress.cancelled,
+          } : current);
+        },
+      });
+
+      if (controller.signal.aborted) {
+        s.setReviewSessions((current) => cancelReviewSession(current, session.id, {
+          reason: 'cancelled-by-user',
+        }));
+      } else {
+        s.setReviewSessions((current) => finalizeReviewSession(current, session.id));
+      }
+      s.setBatchReviewProgress((current) => current?.sessionId === session.id ? {
+        ...current,
+        status: result.status,
+        settled: result.settled,
+        completed: result.settled,
+        succeeded: result.succeeded,
+        failed: result.failed,
+        cancelled: result.cancelled,
+        currentFile: '',
+      } : current);
+      if (result.failed > 0) {
+        s.setReviewError(language === 'en'
+          ? `${result.failed} file(s) could not be reviewed; completed files were kept.`
+          : `${result.failed} 个文件审查失败，已完成文件的结果已保留。`);
+      }
+      return result;
+    } catch (error) {
+      if (!controller.signal.aborted && projectKeyRef.current === requestedProjectKey) {
+        s.setReviewSessions((current) => finalizeReviewSession(current, session.id, {
+          error: error.message || String(error),
+        }));
+        s.setReviewError(error.message || (language === 'en' ? 'Project review failed' : '项目审查失败'));
+      }
+      return false;
+    } finally {
+      if (batchAbortRef.current === controller) batchAbortRef.current = null;
+      if (reviewOperationRef.current?.type === 'batch' && reviewOperationRef.current.id === requestId) {
+        reviewOperationRef.current = null;
+      }
+    }
+  };
+
+  const cancelReviewBatch = (sessionId = s.selectedReviewSessionId) => {
+    const operation = reviewOperationRef.current;
+    if (operation?.type !== 'batch' || (sessionId && operation.sessionId !== sessionId)) return;
+    batchAbortRef.current?.abort('cancelled-by-user');
+    s.setReviewSessions((current) => cancelReviewSession(current, operation.sessionId, {
+      reason: 'cancelled-by-user',
+    }));
+    s.setBatchReviewProgress((current) => current?.sessionId === operation.sessionId
+      ? { ...current, status: 'cancelled', currentFile: '' }
+      : current);
+  };
+
+  const openReviewProjectFile = async (filePath, threadId = null) => {
+    await handleFileClick(filePath);
+    requestAnimationFrame(() => {
+      openReview('file');
+      s.setSelectedReviewThreadId(threadId);
+      if (threadId) s.setReviewNavigationNonce((value) => value + 1);
+    });
+  };
+
+  const openNextReviewThread = () => {
+    const severityOrder = { error: 0, warning: 1, suggestion: 2, note: 3 };
+    const nextThread = allReviewThreads
+      .filter((thread) => !s.selectedReviewSessionId || thread.sessionId === s.selectedReviewSessionId)
+      .filter((thread) => thread.status !== 'handled' && !thread.stale && !thread.superseded)
+      .sort((left, right) => (
+        (severityOrder[left.severity] ?? 3) - (severityOrder[right.severity] ?? 3)
+        || left.filePath.localeCompare(right.filePath)
+        || left.startLine - right.startLine
+      ))[0];
+    if (nextThread) navigateToReviewThread(nextThread);
+  };
+
+  const exportReviewSession = (format, sessionId = s.selectedReviewSessionId) => {
+    const session = s.reviewSessions.find((item) => item.id === sessionId);
+    if (!session) return;
+    const report = buildReviewReport({
+      project: {
+        id: s.projectCacheKey,
+        name: s.selectedRepo?.full_name || s.selectedRepo?.name || s.repoData?.repoName,
+        source: s.selectedRepo?.isLocal ? 'local' : 'github',
+        revision: s.repoData?.defaultBranch,
+      },
+      session,
+      reviewThreadsByFile: s.reviewThreadsByFile,
+      reviewSummariesByFile: s.reviewSummariesByFile,
+      language,
+    });
+    const json = format === 'json';
+    const content = json
+      ? serializeReviewReportJSON(report)
+      : serializeReviewReportMarkdown(report, { language });
+    const blob = new Blob([content], { type: json ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const projectName = (s.selectedRepo?.name || s.repoData?.repoName || 'project').replace(/[^a-zA-Z0-9._-]+/g, '-');
+    link.href = url;
+    link.download = `${projectName}-review-${session.id.slice(-8)}.${json ? 'json' : 'md'}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
   };
 
   // ---- AI 解读 ----
@@ -950,8 +1412,14 @@ export function useAppActions(s) {
     sendChat,
     // 只读审查与行内评论
     currentReviewThreads, currentReviewSummary, selectedReviewThread,
-    openReview, closeReview, selectReviewThread,
+    selectedReviewReplyDraft,
+    reviewEligibleFilePaths, reviewCoreFilePaths,
+    openReview, openProjectReview, closeReview, selectReviewThread, navigateToReviewThread,
+    navigateSelectedReviewThread, setReviewReplyDraft,
     beginManualReviewComment, cancelManualReviewComment, submitManualReviewComment,
-    runFileReview, runSelectionReview, replyToReviewThread, toggleReviewThreadHandled,
+    runFileReview, runSelectionReview, replyToReviewThread,
+    toggleReviewThreadHandled, setReviewVerdict,
+    startReviewBatch, cancelReviewBatch, openReviewProjectFile, openNextReviewThread,
+    exportReviewSession,
   };
 }

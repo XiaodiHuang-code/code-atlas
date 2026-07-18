@@ -17,17 +17,36 @@ import {
   MessageSquare,
   MessagesSquare,
   RotateCcw,
+  ScanSearch,
   Send,
   Sparkles,
   User,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
+import ReviewProjectOverview from './ReviewProjectOverview';
 
 const FILTERS = ['open', 'handled', 'all'];
 
+function translated(t, key, fallback, params) {
+  const value = t(key, params);
+  return !value || value === key ? fallback : value;
+}
+
 function isHandled(thread) {
   return thread?.status === 'handled' || thread?.status === 'resolved';
+}
+
+function isAIThread(thread) {
+  return thread?.origin === 'ai' || thread?.source === 'ai' || thread?.source === 'assistant';
+}
+
+function normalizeVerdict(thread) {
+  const value = String(thread?.verdict || thread?.decision || 'pending').toLowerCase().replaceAll('-', '_');
+  if (value === 'confirmed') return 'confirmed';
+  if (value === 'false_positive') return 'false_positive';
+  return 'pending';
 }
 
 function severityKind(severity) {
@@ -95,13 +114,14 @@ export default function ReviewSidebar({
   onJumpToThread,
   onReply,
   onToggleHandled,
+  onSetVerdict,
   draftSelection,
   manualCommentInput = '',
   setManualCommentInput,
   onSubmitManualComment,
   onCancelManualComment,
-  replyInput = '',
-  setReplyInput,
+  replyDrafts = {},
+  setReplyDraft,
   replying = false,
   replyingThreadId = null,
   reviewing = false,
@@ -110,8 +130,20 @@ export default function ReviewSidebar({
   onRunFileReview,
   summary = '',
   error = '',
+  panelMode = 'file',
+  onPanelModeChange,
+  sessions = [],
+  selectedSessionId = '',
+  onSelectSession,
+  threadsByFile = {},
+  batchProgress = {},
+  onNewBatch,
+  onCancelBatch,
+  onOpenProjectFile,
+  onNextOpen,
+  onExport,
 }) {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const [filter, setFilter] = useState('open');
   const listRef = useRef(null);
   const threadRefs = useRef(new Map());
@@ -170,10 +202,19 @@ export default function ReviewSidebar({
   };
 
   const submitReply = (threadId) => {
-    const content = replyInput.trim();
+    const content = typeof replyDrafts?.[threadId] === 'string'
+      ? replyDrafts[threadId].trim()
+      : '';
     if (!content || replying || reviewBusy) return;
     onReply?.(threadId, content);
   };
+
+  const localLabel = (key, chinese, english, params) => translated(
+    t,
+    key,
+    language === 'zh' ? chinese : english,
+    params,
+  );
 
   const draftStart = Number(draftSelection?.startLine) || 1;
   const draftEnd = Math.max(draftStart, Number(draftSelection?.endLine) || draftStart);
@@ -182,7 +223,7 @@ export default function ReviewSidebar({
     : t('reviewLineRange', { start: draftStart, end: draftEnd });
 
   return (
-    <aside className="review-sidebar" style={{ width: `${width}px` }} aria-label={t('reviewTitle')}>
+    <aside className="review-sidebar review-v2-surface" style={{ width: `${width}px` }} aria-label={t('reviewTitle')}>
       <header className="review-header">
         <div className="review-header-title">
           <span className="review-header-icon"><MessagesSquare size={15} /></span>
@@ -195,6 +236,50 @@ export default function ReviewSidebar({
           <X size={16} />
         </button>
       </header>
+
+      <nav
+        className="review-overview"
+        style={{ padding: '7px 10px' }}
+        aria-label={localLabel('reviewPanelMode', '审查视图', 'Review view')}
+      >
+        <div className="review-filter-tabs" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
+          <button
+            type="button"
+            className={panelMode === 'project' ? 'active' : ''}
+            aria-current={panelMode === 'project' ? 'page' : undefined}
+            onClick={() => onPanelModeChange?.('project')}
+          >
+            <ScanSearch size={12} />
+            {localLabel('reviewProject', '项目', 'Project')}
+          </button>
+          <button
+            type="button"
+            className={panelMode !== 'project' ? 'active' : ''}
+            aria-current={panelMode !== 'project' ? 'page' : undefined}
+            onClick={() => onPanelModeChange?.('file')}
+          >
+            <FileCode2 size={12} />
+            {localLabel('reviewCurrentFileMode', '当前文件', 'Current file')}
+          </button>
+        </div>
+      </nav>
+
+      {panelMode === 'project' ? (
+        <ReviewProjectOverview
+          sessions={sessions}
+          selectedSessionId={selectedSessionId}
+          onSelectSession={onSelectSession}
+          threadsByFile={threadsByFile}
+          batchProgress={batchProgress}
+          onNewBatch={onNewBatch}
+          onCancelBatch={onCancelBatch}
+          onOpenFile={onOpenProjectFile}
+          onNextOpen={onNextOpen}
+          onExport={onExport}
+          busy={reviewBusy}
+        />
+      ) : (
+        <>
 
       <section className="review-file-context">
         <div className="review-file-row">
@@ -318,8 +403,17 @@ export default function ReviewSidebar({
         ) : visibleThreads.map((thread) => {
           const selected = thread.id === selectedThreadId;
           const handled = isHandled(thread);
+          const historical = Boolean(thread.stale || thread.superseded);
+          const showVerdict = isAIThread(thread) && !historical;
+          const verdict = normalizeVerdict(thread);
+          const verdictLabels = {
+            pending: localLabel('reviewVerdictPending', '待确认', 'Pending'),
+            confirmed: localLabel('reviewVerdictConfirmed', '确认问题', 'Confirmed'),
+            false_positive: localLabel('reviewVerdictFalsePositive', '误报', 'False positive'),
+          };
           const kind = severityKind(thread.severity);
           const messages = Array.isArray(thread.messages) ? thread.messages : [];
+          const replyDraft = typeof replyDrafts?.[thread.id] === 'string' ? replyDrafts[thread.id] : '';
           const isReplying = replying === thread.id
             || (replying === true && (!replyingThreadId || replyingThreadId === thread.id));
           return (
@@ -344,6 +438,7 @@ export default function ReviewSidebar({
                     {thread.category && <i>{t(`reviewCategory${thread.category[0].toUpperCase()}${thread.category.slice(1)}`)}</i>}
                     {thread.stale && <i className="stale-label">{t('reviewStale')}</i>}
                     {thread.superseded && !thread.stale && <i className="superseded-label">{t('reviewSuperseded')}</i>}
+                    {showVerdict && <i>{verdictLabels[verdict]}</i>}
                   </span>
                   <strong>{thread.title || t('reviewUntitledComment')}</strong>
                   {!selected && messages[0]?.content && <small>{messages[0].content}</small>}
@@ -384,6 +479,44 @@ export default function ReviewSidebar({
                       )}
                     </div>
                   )}
+                  {showVerdict && (
+                    <div style={{ margin: '0 0 10px' }}>
+                      <span className="review-eyebrow">
+                        {localLabel('reviewVerdict', '审查结论', 'Finding verdict')}
+                      </span>
+                      <div
+                        className="review-filter-tabs"
+                        style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', marginTop: '5px' }}
+                        role="group"
+                        aria-label={localLabel('reviewVerdict', '审查结论', 'Finding verdict')}
+                      >
+                        <button
+                          type="button"
+                          className={verdict === 'pending' ? 'active' : ''}
+                          aria-pressed={verdict === 'pending'}
+                          onClick={() => onSetVerdict?.(thread.id, 'pending')}
+                        >
+                          <CircleDot size={11} /> {verdictLabels.pending}
+                        </button>
+                        <button
+                          type="button"
+                          className={verdict === 'confirmed' ? 'active' : ''}
+                          aria-pressed={verdict === 'confirmed'}
+                          onClick={() => onSetVerdict?.(thread.id, 'confirmed')}
+                        >
+                          <CheckCircle2 size={11} /> {verdictLabels.confirmed}
+                        </button>
+                        <button
+                          type="button"
+                          className={verdict === 'false_positive' ? 'active' : ''}
+                          aria-pressed={verdict === 'false_positive'}
+                          onClick={() => onSetVerdict?.(thread.id, 'false_positive')}
+                        >
+                          <XCircle size={11} /> {verdictLabels.false_positive}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   <div className="review-conversation">
                     {messages.length > 0
                       ? messages.map((message, index) => <Message key={message.id || index} message={message} t={t} />)
@@ -400,8 +533,8 @@ export default function ReviewSidebar({
                   ) : (
                     <div className="review-reply-box">
                       <textarea
-                        value={replyInput}
-                        onChange={(event) => setReplyInput?.(event.target.value)}
+                        value={replyDraft}
+                        onChange={(event) => setReplyDraft?.(thread.id, event.target.value)}
                         onKeyDown={(event) => {
                           if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') submitReply(thread.id);
                         }}
@@ -412,7 +545,7 @@ export default function ReviewSidebar({
                       <button
                         type="button"
                         onClick={() => submitReply(thread.id)}
-                        disabled={Boolean(replying || reviewBusy) || !replyInput.trim()}
+                        disabled={Boolean(replying || reviewBusy) || !replyDraft.trim()}
                         title={t('send')}
                         aria-label={t('send')}
                       >
@@ -435,6 +568,8 @@ export default function ReviewSidebar({
           );
         })}
       </div>
+        </>
+      )}
     </aside>
   );
 }

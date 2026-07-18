@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import Editor from '@monaco-editor/react';
 import { MessageCircle, MessageSquarePlus, ScanSearch, Bot, Check, Lightbulb, Maximize2, Minimize2, Code, BookOpen, Eye, EyeOff, GraduationCap, ArrowLeft, Play, X, GitBranch, Loader2, BarChart3 } from 'lucide-react';
 import { getPrerequisites, simulateCode } from '../api';
@@ -8,6 +8,8 @@ import TensorVisualizer from './TensorVisualizer';
 import { useI18n } from '../i18n';
 import { useTheme } from '../theme';
 import { viewAfterPrerequisites } from '../lib/editorView';
+import { groupReviewThreadsByStartLine } from '../lib/reviewThreads';
+import ReviewLinePopover from './ReviewLinePopover';
 
 const MONACO_LANGUAGE_BY_EXT = {
   py: 'python', pyi: 'python', js: 'javascript', jsx: 'javascript', mjs: 'javascript', cjs: 'javascript',
@@ -19,6 +21,28 @@ const MONACO_LANGUAGE_BY_EXT = {
 
 function editorLanguage(filePath = '') {
   return MONACO_LANGUAGE_BY_EXT[filePath.split('.').pop()?.toLowerCase()] || 'plaintext';
+}
+
+function reviewPopoverPlacement(editor, line) {
+  const visiblePosition = editor.getScrolledVisiblePosition({ lineNumber: line, column: 1 });
+  if (!visiblePosition) return null;
+  const editorHeight = editor.getLayoutInfo()?.height || 0;
+  const lineHeight = Math.max(1, Number(visiblePosition.height) || 20);
+  const placeBelow = visiblePosition.top + lineHeight <= editorHeight / 2;
+  const offset = placeBelow
+    ? Math.max(8, visiblePosition.top + lineHeight + 4)
+    : Math.max(8, editorHeight - visiblePosition.top + 4);
+  return {
+    top: placeBelow ? offset : null,
+    bottom: placeBelow ? null : offset,
+    availableHeight: Math.max(64, editorHeight - offset - 8),
+  };
+}
+
+function effectiveSelectionEndLine(selection) {
+  const startLine = Number(selection?.startLineNumber) || 1;
+  const endLine = Math.max(startLine, Number(selection?.endLineNumber) || startLine);
+  return endLine > startLine && Number(selection?.endColumn) === 1 ? endLine - 1 : endLine;
 }
 
 export default function CodeEditor({
@@ -49,10 +73,16 @@ export default function CodeEditor({
   reviewNavigationNonce = 0,
   reviewing,
   reviewBusy,
+  replyingReviewThreadId,
+  reviewReplyDrafts,
   onToggleReview,
   onAddReviewComment,
   onReviewSelection,
-  onSelectReviewThread,
+  onOpenReviewThread,
+  onReplyReviewThread,
+  onSetReviewReplyDraft,
+  onSetReviewVerdict,
+  onToggleReviewHandled,
 }) {
   const { t } = useI18n();
   const { isDark: appIsDarkTheme } = useTheme();
@@ -65,6 +95,11 @@ export default function CodeEditor({
   const reviewDecorationIdsRef = useRef([]);
   const monacoApiRef = useRef(null);
   const [mountedEditor, setMountedEditor] = useState(null);
+  const [reviewLinePopover, setReviewLinePopover] = useState(null);
+  const reviewLineGroups = useMemo(
+    () => groupReviewThreadsByStartLine(reviewThreads),
+    [reviewThreads],
+  );
 
   // 调用关系浮窗
   const {
@@ -123,48 +158,57 @@ export default function CodeEditor({
   // 关闭浮窗
   const closeCallInfoPopup = () => setCallInfoPopup(null);
 
-  // 审查意见只装饰原始代码视图；点击行号旁的气泡会打开对应线程。
+  // 审查意见只装饰原始代码视图。范围高亮可以重叠，但每个起始行只保留一个聚合气泡。
   useEffect(() => {
     const editor = mountedEditor;
     const monaco = monacoApiRef.current;
     if (!editor || !monaco || viewMode !== 'code') return;
     const model = editor.getModel();
     const maxLine = model?.getLineCount() || 1;
-    const decorations = reviewThreads
-      .filter((thread) => thread && !thread.stale && !thread.superseded)
-      .flatMap((thread) => {
+    const activeThreads = reviewLineGroups.flatMap((group) => group.threads);
+    const lineDecorations = activeThreads.map((thread) => {
         const startLine = Math.min(maxLine, Math.max(1, Number(thread.startLine) || 1));
         const endLine = Math.min(maxLine, Math.max(startLine, Number(thread.endLine) || startLine));
         const severity = ['error', 'warning', 'suggestion', 'note'].includes(thread.severity) ? thread.severity : 'note';
         const state = thread.status === 'handled' ? ' handled' : '';
-        return [
-          {
-            range: new monaco.Range(startLine, 1, endLine, 1),
-            options: {
-              isWholeLine: true,
-              className: `review-line review-line-${severity}${state}`,
-              overviewRuler: {
-                color: severity === 'error' ? '#d36b66' : severity === 'warning' ? '#d6a551' : '#6f9c7c',
-                position: monaco.editor.OverviewRulerLane.Right,
-              },
+        return {
+          range: new monaco.Range(startLine, 1, endLine, 1),
+          options: {
+            isWholeLine: true,
+            className: `review-line review-line-${severity}${state}`,
+            overviewRuler: {
+              color: severity === 'error' ? '#d36b66' : severity === 'warning' ? '#d6a551' : '#6f9c7c',
+              position: monaco.editor.OverviewRulerLane.Right,
             },
           },
-          {
-            range: new monaco.Range(startLine, 1, startLine, 1),
-            options: {
-              glyphMarginClassName: `review-glyph review-glyph-${severity}${state}`,
-              glyphMarginHoverMessage: { value: thread.title || t('reviewComment') },
-            },
-          },
-        ];
+        };
       });
+    const groupedGlyphs = reviewLineGroups.map((group) => {
+      const line = Math.min(maxLine, Math.max(1, Number(group.line) || 1));
+      const allHandled = group.threads.every((thread) => thread.status === 'handled');
+      const countClass = group.count > 9 ? '9-plus' : String(group.count);
+      const titles = group.threads
+        .slice(0, 4)
+        .map((thread) => `- ${thread.title || t('reviewUntitledComment')}`)
+        .join('\n');
+      return {
+        range: new monaco.Range(line, 1, line, 1),
+        options: {
+          glyphMarginClassName: `review-glyph review-glyph-${group.severity}${allHandled ? ' handled' : ''} review-glyph-count-${countClass}`,
+          glyphMarginHoverMessage: {
+            value: `**${t('reviewCommentCount', { count: group.count })}**${titles ? `\n\n${titles}` : ''}`,
+          },
+        },
+      };
+    });
+    const decorations = [...lineDecorations, ...groupedGlyphs];
     reviewDecorationIdsRef.current = editor.deltaDecorations(reviewDecorationIdsRef.current, decorations);
     return () => {
       if (!editor.getModel()?.isDisposed()) {
         reviewDecorationIdsRef.current = editor.deltaDecorations(reviewDecorationIdsRef.current, []);
       }
     };
-  }, [mountedEditor, reviewThreads, viewMode, currentFilePath, t]);
+  }, [mountedEditor, reviewLineGroups, viewMode, currentFilePath, t]);
 
   useEffect(() => {
     const editor = mountedEditor;
@@ -174,14 +218,54 @@ export default function CodeEditor({
       if (event.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
       const line = event.target.position?.lineNumber;
       if (!line) return;
-      const matchingThreads = reviewThreads.filter((item) => (
-        !item.stale && !item.superseded && line === Math.max(1, Number(item.startLine) || 1)
+      const maxLine = editor.getModel()?.getLineCount() || 1;
+      const matchingGroups = reviewLineGroups.filter((group) => (
+        line === Math.min(maxLine, Math.max(1, Number(group.line) || 1))
       ));
-      const thread = matchingThreads.find((item) => item.status !== 'handled') || matchingThreads[0];
-      if (thread) onSelectReviewThread?.(thread);
+      const matchingThreads = matchingGroups.flatMap((group) => group.threads);
+      if (!matchingThreads.length) return;
+
+      const placement = reviewPopoverPlacement(editor, line);
+      if (!placement) return;
+      setReviewLinePopover((current) => (
+        current?.line === line
+          ? null
+          : { line, ...placement, threadIds: matchingThreads.map((thread) => thread.id) }
+      ));
     });
     return () => disposable.dispose();
-  }, [mountedEditor, reviewThreads, onSelectReviewThread]);
+  }, [mountedEditor, reviewLineGroups]);
+
+  // Popover belongs to the current code viewport; switching file/view invalidates its anchor.
+  useEffect(() => {
+    setReviewLinePopover(null);
+  }, [currentFilePath, viewMode]);
+
+  useEffect(() => {
+    const editor = mountedEditor;
+    const line = reviewLinePopover?.line;
+    if (!editor || !line) return;
+    const updateAnchor = () => {
+      const placement = reviewPopoverPlacement(editor, line);
+      if (!placement) {
+        setReviewLinePopover(null);
+        return;
+      }
+      setReviewLinePopover((current) => (
+        current && (
+          current.top !== placement.top
+          || current.bottom !== placement.bottom
+          || current.availableHeight !== placement.availableHeight
+        ) ? { ...current, ...placement } : current
+      ));
+    };
+    const scrollDisposable = editor.onDidScrollChange(updateAnchor);
+    const layoutDisposable = editor.onDidLayoutChange(updateAnchor);
+    return () => {
+      scrollDisposable.dispose();
+      layoutDisposable.dispose();
+    };
+  }, [mountedEditor, reviewLinePopover?.line]);
 
   useEffect(() => {
     if (selectedReviewThread && !selectedReviewThread.stale) setViewMode('code');
@@ -217,7 +301,7 @@ export default function CodeEditor({
         if (text.trim()) {
           setSelectedCode(text);
           setSelectionStartLine(selection.startLineNumber);
-          setSelectionEndLine(selection.endLineNumber);
+          setSelectionEndLine(effectiveSelectionEndLine(selection));
           // 先隐藏按钮，等 mouseup 再显示
           setSelectionWidget(null);
           return;
@@ -240,7 +324,7 @@ export default function CodeEditor({
         try {
           // 用选区视觉上靠下的那个位置
           const startLine = selection.startLineNumber;
-          const endLine = selection.endLineNumber;
+          const endLine = effectiveSelectionEndLine(selection);
           const bottomLine = Math.max(startLine, endLine);
           const pos = { lineNumber: bottomLine, column: 1 };
           const coords = editor.getScrolledVisiblePosition(pos);
@@ -780,6 +864,35 @@ export default function CodeEditor({
               onUnmount={() => setMountedEditor(null)}
               options={{ readOnly: true, glyphMargin: true, minimap: { enabled: false }, fontSize: 14, lineNumbers: 'on', scrollBeyondLastLine: false, wordWrap: 'on', automaticLayout: true }}
             />
+            {reviewLinePopover && (
+              <ReviewLinePopover
+                threads={reviewThreads.filter((thread) => (
+                  reviewLinePopover.threadIds.includes(thread.id)
+                  && !thread.stale
+                  && !thread.superseded
+                ))}
+                line={reviewLinePopover.line}
+                top={reviewLinePopover.top}
+                bottom={reviewLinePopover.bottom}
+                availableHeight={reviewLinePopover.availableHeight}
+                busy={reviewBusy}
+                replyingThreadId={replyingReviewThreadId}
+                replyDrafts={reviewReplyDrafts}
+                setReplyDraft={onSetReviewReplyDraft}
+                onClose={() => setReviewLinePopover(null)}
+                onOpenThread={(thread) => {
+                  setReviewLinePopover(null);
+                  onOpenReviewThread?.(thread);
+                }}
+                onAddComment={(scope) => {
+                  setReviewLinePopover(null);
+                  onAddReviewComment?.(scope);
+                }}
+                onReply={onReplyReviewThread}
+                onSetVerdict={onSetReviewVerdict}
+                onToggleHandled={onToggleReviewHandled}
+              />
+            )}
             {/* 调用关系浮窗 */}
             {callInfoPopup && (
               <div className="call-info-popup" style={{ top: 48, right: 16 }}>

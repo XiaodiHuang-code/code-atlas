@@ -62,13 +62,18 @@ export function useAppState() {
   const [chatLoading, setChatLoading] = useState(false);
 
   const [showReview, setShowReview] = useState(false);
+  const [reviewPanelMode, setReviewPanelMode] = useState('file');
   const [reviewThreadsByFile, setReviewThreadsByFile] = useState({});
   const [reviewSummariesByFile, setReviewSummariesByFile] = useState({});
+  const [reviewSessions, setReviewSessions] = useState([]);
+  const [selectedReviewSessionId, setSelectedReviewSessionId] = useState(null);
+  const [showNewReviewBatch, setShowNewReviewBatch] = useState(false);
+  const [batchReviewProgress, setBatchReviewProgress] = useState(null);
   const [selectedReviewThreadId, setSelectedReviewThreadId] = useState(null);
   const [reviewNavigationNonce, setReviewNavigationNonce] = useState(0);
   const [reviewDraftSelection, setReviewDraftSelection] = useState(null);
   const [manualCommentInput, setManualCommentInput] = useState('');
-  const [reviewReplyInput, setReviewReplyInput] = useState('');
+  const [reviewReplyDrafts, setReviewReplyDrafts] = useState({});
   const [reviewingFilePath, setReviewingFilePath] = useState(null);
   const [replyingReviewThreadId, setReplyingReviewThreadId] = useState(null);
   const [reviewError, setReviewError] = useState('');
@@ -107,13 +112,18 @@ export function useAppState() {
     sidebarWidth, setSidebarWidth, chatWidth, setChatWidth,
     showChat, setShowChat, chatHistories, setChatHistories,
     chatInput, setChatInput, chatLoading, setChatLoading,
-    showReview, setShowReview, reviewThreadsByFile, setReviewThreadsByFile,
+    showReview, setShowReview, reviewPanelMode, setReviewPanelMode,
+    reviewThreadsByFile, setReviewThreadsByFile,
     reviewSummariesByFile, setReviewSummariesByFile,
+    reviewSessions, setReviewSessions,
+    selectedReviewSessionId, setSelectedReviewSessionId,
+    showNewReviewBatch, setShowNewReviewBatch,
+    batchReviewProgress, setBatchReviewProgress,
     selectedReviewThreadId, setSelectedReviewThreadId,
     reviewNavigationNonce, setReviewNavigationNonce,
     reviewDraftSelection, setReviewDraftSelection,
     manualCommentInput, setManualCommentInput,
-    reviewReplyInput, setReviewReplyInput,
+    reviewReplyDrafts, setReviewReplyDrafts,
     reviewingFilePath, setReviewingFilePath,
     replyingReviewThreadId, setReplyingReviewThreadId,
     reviewError, setReviewError,

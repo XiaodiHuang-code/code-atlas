@@ -60,7 +60,10 @@ test('POST /api/review/file passes a validated absolute-line scope to the review
       scope: { startLine: 2, endLine: 2, selectedCode: 'second()' },
     });
     assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), expected);
+    const body = await response.json();
+    assert.deepEqual({ summary: body.summary, findings: body.findings }, expected);
+    assert.equal(typeof body.reviewMeta.provider, 'string');
+    assert.equal(typeof body.reviewMeta.model, 'string');
     assert.equal(received.scope.startLine, 2);
     assert.equal(received.scope.endLine, 2);
     assert.equal(received.lines[1], 'second();');

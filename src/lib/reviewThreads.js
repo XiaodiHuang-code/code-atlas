@@ -11,6 +11,7 @@ const REVIEW_CATEGORIES = new Set([
   'discussion',
   'other',
 ]);
+const REVIEW_VERDICTS = new Set(['pending', 'confirmed', 'false_positive']);
 
 const STATUS_ORDER = { open: 0, handled: 1, superseded: 2, stale: 3 };
 const SEVERITY_ORDER = { error: 0, warning: 1, suggestion: 2, note: 3 };
@@ -63,6 +64,12 @@ function normalizeStatus(value, fallback = 'open') {
   if (status === 'handled' || status === 'resolved' || status === 'closed') return 'handled';
   if (status === 'open' || status === 'unresolved') return 'open';
   return fallback === 'handled' ? 'handled' : 'open';
+}
+
+function normalizeVerdict(value, fallback = 'pending') {
+  const verdict = cleanText(value).toLowerCase().replace(/[\s-]+/g, '_');
+  if (REVIEW_VERDICTS.has(verdict)) return verdict;
+  return REVIEW_VERDICTS.has(fallback) ? fallback : 'pending';
 }
 
 function normalizeOrigin(value, fallback = 'user') {
@@ -217,6 +224,17 @@ export function normalizeReviewCategory(value, fallback = 'other') {
   return REVIEW_CATEGORIES.has(fallback) ? fallback : 'other';
 }
 
+export function reviewFindingKey(thread) {
+  const source = thread || {};
+  return [
+    normalizeFilePath(source.filePath),
+    Number(source.startLine) || 1,
+    Number(source.endLine) || Number(source.startLine) || 1,
+    normalizeReviewCategory(source.category),
+    cleanText(source.title).toLowerCase(),
+  ].join(':');
+}
+
 export function normalizeReviewThread(thread, defaults = {}) {
   const source = thread || {};
   const filePath = normalizeFilePath(source.filePath ?? defaults.filePath);
@@ -232,20 +250,47 @@ export function normalizeReviewThread(thread, defaults = {}) {
     .map((message) => createReviewMessage(message, { role: origin === 'ai' ? 'assistant' : 'user', createdAt }))
     .filter(Boolean);
 
+  const id = cleanText(source.id) || cleanText(defaults.id) || createId('thread');
+  const sourceHash = cleanText(source.sourceHash, cleanText(defaults.sourceHash));
+  const selectedCode = preserveText(source.selectedCode, preserveText(defaults.selectedCode));
+  const reviewedSource = source.reviewedLocation && typeof source.reviewedLocation === 'object'
+    ? source.reviewedLocation
+    : null;
+  const reviewedRange = normalizeLineRange(
+    reviewedSource?.startLine ?? range.startLine,
+    reviewedSource?.endLine ?? range.endLine,
+  );
+  const reviewedLocation = {
+    filePath: normalizeFilePath(reviewedSource?.filePath ?? filePath),
+    ...reviewedRange,
+    selectedCode: preserveText(reviewedSource?.selectedCode, selectedCode),
+    sourceHash: cleanText(reviewedSource?.sourceHash, sourceHash),
+  };
+  const status = normalizeStatus(source.status, normalizeStatus(defaults.status));
+  const verdict = normalizeVerdict(source.verdict, defaults.verdict);
+
   return {
     ...source,
-    id: cleanText(source.id) || cleanText(defaults.id) || createId('thread'),
+    id,
     filePath,
     startLine: range.startLine,
     endLine: range.endLine,
-    selectedCode: preserveText(source.selectedCode, preserveText(defaults.selectedCode)),
-    sourceHash: cleanText(source.sourceHash, cleanText(defaults.sourceHash)),
+    selectedCode,
+    sourceHash,
     origin,
     reviewScope: normalizeReviewScope(source.reviewScope, defaults.reviewScope || (origin === 'user' ? 'selection' : 'file')),
     severity: normalizeReviewSeverity(source.severity, defaults.severity || (origin === 'ai' ? 'suggestion' : 'note')),
     category: normalizeReviewCategory(source.category, defaults.category || (origin === 'ai' ? 'other' : 'discussion')),
     title: cleanText(source.title, cleanText(defaults.title)),
-    status: normalizeStatus(source.status, normalizeStatus(defaults.status)),
+    status,
+    verdict,
+    verdictAt: verdict !== 'pending' && source.verdictAt ? normalizeTimestamp(source.verdictAt) : null,
+    handledAt: status === 'handled' && source.handledAt ? normalizeTimestamp(source.handledAt) : null,
+    sessionId: cleanText(source.sessionId, cleanText(defaults.sessionId)) || null,
+    findingKey: cleanText(source.findingKey) || reviewFindingKey({ ...source, filePath, ...range }),
+    lineageId: cleanText(source.lineageId) || id,
+    previousThreadId: cleanText(source.previousThreadId) || null,
+    reviewedLocation,
     stale: Boolean(source.stale),
     staleReason: source.stale ? cleanText(source.staleReason, 'source-changed') : null,
     superseded: Boolean(source.superseded),
@@ -266,6 +311,7 @@ export function createManualReviewThread({
   title,
   id,
   messageId,
+  sessionId,
   createdAt,
 } = {}) {
   const normalizedPath = normalizeFilePath(filePath);
@@ -292,6 +338,8 @@ export function createManualReviewThread({
     category: 'discussion',
     title: cleanText(title, shorten(comment)),
     status: 'open',
+    verdict: 'pending',
+    sessionId,
     stale: false,
     messages: [{ id: messageId, role: 'user', content: comment, createdAt: timestamp }],
     createdAt: timestamp,
@@ -305,6 +353,9 @@ export function createReviewThreadsFromFindings({
   findings = [],
   reviewScope = 'file',
   reviewTarget,
+  sessionId,
+  provider,
+  model,
   createdAt,
 } = {}) {
   const normalizedPath = normalizeFilePath(filePath);
@@ -329,7 +380,6 @@ export function createReviewThreadsFromFindings({
     const initialMessage = explanation || title;
 
     return [normalizeReviewThread({
-      id: finding.id,
       filePath: normalizedPath,
       ...range,
       selectedCode,
@@ -345,6 +395,10 @@ export function createReviewThreadsFromFindings({
       scenario: cleanText(finding.scenario ?? finding.trigger),
       suggestion: cleanText(finding.suggestion ?? finding.recommendation),
       status: 'open',
+      verdict: 'pending',
+      sessionId,
+      reviewProvider: cleanText(provider),
+      reviewModel: cleanText(model),
       stale: false,
       superseded: false,
       messages: [{
@@ -359,45 +413,31 @@ export function createReviewThreadsFromFindings({
   });
 }
 
-function reviewFindingIdentity(thread) {
-  return [
-    Number(thread?.startLine) || 1,
-    Number(thread?.endLine) || Number(thread?.startLine) || 1,
-    normalizeReviewCategory(thread?.category),
-    cleanText(thread?.title).toLowerCase(),
-  ].join(':');
-}
-
-function refreshFindingMessage(previousMessages, incomingMessages) {
-  const previous = Array.isArray(previousMessages) ? previousMessages : [];
-  const incomingRoot = (Array.isArray(incomingMessages) ? incomingMessages : [])
-    .find((message) => message?.role === 'assistant');
-  if (!incomingRoot) return previous;
-  const rootIndex = previous.findIndex((message) => message?.role === 'assistant');
-  if (rootIndex < 0) return [incomingRoot, ...previous];
-  return previous.map((message, index) => index === rootIndex ? {
-    ...message,
-    content: incomingRoot.content,
-    failed: false,
-  } : message);
-}
-
-/** Reuses matching AI thread identities without discarding discussion or handled state. */
+/** Creates a new auditable occurrence while carrying forward only human judgment. */
 export function mergeAIReviewThreads(existingThreads, incomingThreads, reviewScope = 'file') {
   const scope = normalizeReviewScope(reviewScope);
-  const previousByIdentity = new Map((Array.isArray(existingThreads) ? existingThreads : [])
+  const previousByIdentity = new Map();
+  for (const thread of sortReviewThreads((Array.isArray(existingThreads) ? existingThreads : [])
     .filter((thread) => thread?.origin === 'ai' && normalizeReviewScope(thread.reviewScope) === scope)
-    .map((thread) => [reviewFindingIdentity(thread), thread]));
+    .filter((thread) => !thread.stale))) {
+    const key = cleanText(thread.findingKey) || reviewFindingKey(thread);
+    if (!previousByIdentity.has(key)) previousByIdentity.set(key, thread);
+  }
 
   return (Array.isArray(incomingThreads) ? incomingThreads : []).map((thread) => {
-    const previous = previousByIdentity.get(reviewFindingIdentity(thread));
+    const findingKey = cleanText(thread.findingKey) || reviewFindingKey(thread);
+    const previous = previousByIdentity.get(findingKey);
     if (!previous) return thread;
     return {
       ...thread,
-      id: previous.id,
-      messages: refreshFindingMessage(previous.messages, thread.messages),
-      status: previous.status,
-      createdAt: previous.createdAt,
+      id: thread.id === previous.id ? createId('thread') : thread.id,
+      findingKey,
+      previousThreadId: previous.id,
+      lineageId: previous.lineageId || previous.id,
+      verdict: normalizeVerdict(previous.verdict),
+      verdictAt: previous.verdictAt || null,
+      status: 'open',
+      handledAt: null,
     };
   });
 }
@@ -434,6 +474,43 @@ export function sortReviewThreads(threads) {
     if (severityDifference) return severityDifference;
     return compareTimestampsNewestFirst(a?.updatedAt, b?.updatedAt);
   });
+}
+
+export function groupReviewThreadsByStartLine(threads, { sessionId } = {}) {
+  const groups = new Map();
+  for (const thread of sortReviewThreads(threads)) {
+    if (!thread || thread.stale || thread.superseded) continue;
+    if (sessionId && thread.sessionId !== sessionId) continue;
+    const line = Math.max(1, Number(thread.startLine) || 1);
+    if (!groups.has(line)) groups.set(line, []);
+    groups.get(line).push(thread);
+  }
+  return [...groups.entries()].map(([line, groupedThreads]) => ({
+    line,
+    threads: groupedThreads,
+    count: groupedThreads.length,
+    severity: groupedThreads.reduce((best, thread) => (
+      SEVERITY_ORDER[normalizeReviewSeverity(thread.severity)] < SEVERITY_ORDER[best]
+        ? normalizeReviewSeverity(thread.severity)
+        : best
+    ), 'note'),
+  }));
+}
+
+export function getReviewThreadLineage(collection, threadId) {
+  const current = findThread(collection, threadId);
+  if (!current) return [];
+  const lineage = [];
+  const seen = new Set([current.id]);
+  let previousId = current.previousThreadId;
+  while (previousId && !seen.has(previousId)) {
+    const previous = findThread(collection, previousId);
+    if (!previous) break;
+    lineage.unshift(previous);
+    seen.add(previous.id);
+    previousId = previous.previousThreadId;
+  }
+  return lineage;
 }
 
 export function getReviewThreadsForFile(collection, filePath, options = {}) {
@@ -526,11 +603,25 @@ export function setReviewThreadStatus(collection, threadId, status, metadata = {
   if (!current) return collection;
   const normalizedStatus = normalizeStatus(status, normalizeStatus(current.status));
   const updatedAt = normalizeTimestamp(metadata.updatedAt);
-  return mapThreadCollection(collection, (thread) => (
-    thread?.id === threadId
-      ? { ...thread, status: normalizedStatus, updatedAt }
-      : thread
-  ));
+  return mapThreadCollection(collection, (thread) => thread?.id === threadId ? {
+    ...thread,
+    status: normalizedStatus,
+    handledAt: normalizedStatus === 'handled' ? updatedAt : null,
+    updatedAt,
+  } : thread);
+}
+
+export function setReviewThreadVerdict(collection, threadId, verdict, metadata = {}) {
+  const current = findThread(collection, threadId);
+  if (!current || current.origin !== 'ai') return collection;
+  const normalizedVerdict = normalizeVerdict(verdict);
+  const updatedAt = normalizeTimestamp(metadata.updatedAt);
+  return mapThreadCollection(collection, (thread) => thread?.id === threadId ? {
+    ...thread,
+    verdict: normalizedVerdict,
+    verdictAt: normalizedVerdict === 'pending' ? null : updatedAt,
+    updatedAt,
+  } : thread);
 }
 
 /**
@@ -559,9 +650,14 @@ export function reconcileReviewThreadsForFile(collection, filePath, fileContent 
     const originalRange = normalizeLineRange(thread.startLine, thread.endLine);
     const span = originalRange.endLine - originalRange.startLine;
     const relocatedRange = normalizeLineRange(match.startLine, match.startLine + span, maximumLine);
+    const derivedFindingKey = reviewFindingKey(thread);
+    const findingKey = !cleanText(thread.findingKey) || thread.findingKey === derivedFindingKey
+      ? reviewFindingKey({ ...thread, ...relocatedRange, filePath: normalizedPath })
+      : thread.findingKey;
     return {
       ...thread,
       ...relocatedRange,
+      findingKey,
       sourceHash: currentHash,
       stale: false,
       staleReason: null,

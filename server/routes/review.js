@@ -7,6 +7,7 @@ import {
   replyToReview,
   reviewFile,
 } from '../lib/review.js';
+import { getAIConfig } from '../lib/config.js';
 
 function errorStatus(error) {
   return error instanceof ReviewInputError ? error.statusCode : 500;
@@ -69,6 +70,7 @@ export function createReviewRouter(service = {}) {
   router.post('/file', async (request, response) => {
     try {
       const input = normalizeReviewFileInput(request.body);
+      const configured = getAIConfig();
       const rawResult = await (customReview ? customReview(input) : reviewFile(request.body));
       const result = normalizeReviewResult(rawResult, {
         lineCount: input.lines.length,
@@ -76,7 +78,13 @@ export function createReviewRouter(service = {}) {
         language: input.language,
       });
       if (!result) throw new Error('AI 审查结果格式无效');
-      return response.json(result);
+      return response.json({
+        ...result,
+        reviewMeta: {
+          provider: configured.provider || '',
+          model: (configured.provider === 'codex' ? configured.codexModel : configured.model) || 'default',
+        },
+      });
     } catch (error) {
       return response.status(errorStatus(error)).json({ error: errorMessage(error, 'AI 代码审查失败') });
     }
