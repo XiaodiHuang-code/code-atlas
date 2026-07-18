@@ -8,6 +8,7 @@ Code Atlas is a local-first desktop-style web application. Its architecture foll
 2. Browser code never reads server secrets or provider credentials.
 3. Client and server share only pure analysis modules with no browser or Node side effects.
 4. Every exposed server route corresponds to a visible product capability.
+5. Review comments are read-only annotations; review actions never mutate imported source.
 
 ## Runtime flow
 
@@ -40,7 +41,9 @@ Local directory / ZIP / GitHub repository
 - `hooks/useAppState.js` owns workspace-level product state.
 - `hooks/useAppActions.js` orchestrates imports, persistence, file loading, graph construction, and AI actions.
 - `components/` owns rendering and component-local interaction state.
+- `components/ReviewSidebar.jsx` renders manual and AI review threads anchored to source lines.
 - `lib/projectCache.js` is the browser IndexedDB boundary.
+- `lib/reviewThreads.js` normalizes, sorts, and reconciles persisted review anchors when file content changes.
 - `api.js` is the only HTTP boundary used by the client.
 
 The client may import `shared/analysis`, but it must not import from `server/`.
@@ -83,10 +86,14 @@ POST /api/file/explain
 POST /api/file/prerequisites
 DELETE /api/file/overview-cache
 POST /api/chat/code
+POST /api/review/file
+POST /api/review/reply
 GET|POST /api/config/ai
 GET|POST /api/config/models
 GET  /api/config/status
 ```
+
+`POST /api/review/file` returns structured findings for a file or selected line range. `POST /api/review/reply` revalidates the source anchor and streams an AI follow-up for an existing thread.
 
 ## Verification contract
 

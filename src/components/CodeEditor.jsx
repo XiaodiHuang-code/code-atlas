@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import Editor from '@monaco-editor/react';
-import { MessageCircle, Bot, Check, Lightbulb, Maximize2, Minimize2, Code, BookOpen, Eye, EyeOff, GraduationCap, ArrowLeft, Play, X, GitBranch, Loader2, BarChart3 } from 'lucide-react';
+import { MessageCircle, MessageSquarePlus, ScanSearch, Bot, Check, Lightbulb, Maximize2, Minimize2, Code, BookOpen, Eye, EyeOff, GraduationCap, ArrowLeft, Play, X, GitBranch, Loader2, BarChart3 } from 'lucide-react';
 import { getPrerequisites, simulateCode } from '../api';
 import { useCallTree } from '../hooks/useCallTree';
 import RunPanel from './RunPanel';
@@ -43,6 +43,16 @@ export default function CodeEditor({
   onPendingNavigateDone,
   onAskAI,
   onShowCallTreeGraph,
+  showReview,
+  reviewThreads = [],
+  selectedReviewThread,
+  reviewNavigationNonce = 0,
+  reviewing,
+  reviewBusy,
+  onToggleReview,
+  onAddReviewComment,
+  onReviewSelection,
+  onSelectReviewThread,
 }) {
   const { t } = useI18n();
   const { isDark: appIsDarkTheme } = useTheme();
@@ -52,6 +62,9 @@ export default function CodeEditor({
   const [loadingPrerequisitesByFile, setLoadingPrerequisitesByFile] = useState({});
   const currentFilePathRef = useRef('');
   const previousViewModeRef = useRef('code');
+  const reviewDecorationIdsRef = useRef([]);
+  const monacoApiRef = useRef(null);
+  const [mountedEditor, setMountedEditor] = useState(null);
 
   // 调用关系浮窗
   const {
@@ -63,6 +76,7 @@ export default function CodeEditor({
   const [showRun, setShowRun] = useState(false);
   const [selectedCode, setSelectedCode] = useState('');
   const [selectionStartLine, setSelectionStartLine] = useState(1);
+  const [selectionEndLine, setSelectionEndLine] = useState(1);
   const [selectionWidget, setSelectionWidget] = useState(null); // { top, left }
   const [selectionRunning, setSelectionRunning] = useState(false);
   const [selectionResult, setSelectionResult] = useState(null);
@@ -109,9 +123,90 @@ export default function CodeEditor({
   // 关闭浮窗
   const closeCallInfoPopup = () => setCallInfoPopup(null);
 
+  // 审查意见只装饰原始代码视图；点击行号旁的气泡会打开对应线程。
+  useEffect(() => {
+    const editor = mountedEditor;
+    const monaco = monacoApiRef.current;
+    if (!editor || !monaco || viewMode !== 'code') return;
+    const model = editor.getModel();
+    const maxLine = model?.getLineCount() || 1;
+    const decorations = reviewThreads
+      .filter((thread) => thread && !thread.stale && !thread.superseded)
+      .flatMap((thread) => {
+        const startLine = Math.min(maxLine, Math.max(1, Number(thread.startLine) || 1));
+        const endLine = Math.min(maxLine, Math.max(startLine, Number(thread.endLine) || startLine));
+        const severity = ['error', 'warning', 'suggestion', 'note'].includes(thread.severity) ? thread.severity : 'note';
+        const state = thread.status === 'handled' ? ' handled' : '';
+        return [
+          {
+            range: new monaco.Range(startLine, 1, endLine, 1),
+            options: {
+              isWholeLine: true,
+              className: `review-line review-line-${severity}${state}`,
+              overviewRuler: {
+                color: severity === 'error' ? '#d36b66' : severity === 'warning' ? '#d6a551' : '#6f9c7c',
+                position: monaco.editor.OverviewRulerLane.Right,
+              },
+            },
+          },
+          {
+            range: new monaco.Range(startLine, 1, startLine, 1),
+            options: {
+              glyphMarginClassName: `review-glyph review-glyph-${severity}${state}`,
+              glyphMarginHoverMessage: { value: thread.title || t('reviewComment') },
+            },
+          },
+        ];
+      });
+    reviewDecorationIdsRef.current = editor.deltaDecorations(reviewDecorationIdsRef.current, decorations);
+    return () => {
+      if (!editor.getModel()?.isDisposed()) {
+        reviewDecorationIdsRef.current = editor.deltaDecorations(reviewDecorationIdsRef.current, []);
+      }
+    };
+  }, [mountedEditor, reviewThreads, viewMode, currentFilePath, t]);
+
+  useEffect(() => {
+    const editor = mountedEditor;
+    const monaco = monacoApiRef.current;
+    if (!editor || !monaco) return;
+    const disposable = editor.onMouseDown((event) => {
+      if (event.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
+      const line = event.target.position?.lineNumber;
+      if (!line) return;
+      const matchingThreads = reviewThreads.filter((item) => (
+        !item.stale && !item.superseded && line === Math.max(1, Number(item.startLine) || 1)
+      ));
+      const thread = matchingThreads.find((item) => item.status !== 'handled') || matchingThreads[0];
+      if (thread) onSelectReviewThread?.(thread);
+    });
+    return () => disposable.dispose();
+  }, [mountedEditor, reviewThreads, onSelectReviewThread]);
+
+  useEffect(() => {
+    if (selectedReviewThread && !selectedReviewThread.stale) setViewMode('code');
+  }, [selectedReviewThread?.id, reviewNavigationNonce]);
+
+  useEffect(() => {
+    if (!selectedReviewThread || selectedReviewThread.stale || !mountedEditor) return;
+    const model = mountedEditor.getModel();
+    const maxLine = model?.getLineCount() || 1;
+    const startLine = Math.min(maxLine, Math.max(1, Number(selectedReviewThread.startLine) || 1));
+    const endLine = Math.min(maxLine, Math.max(startLine, Number(selectedReviewThread.endLine) || startLine));
+    const range = {
+      startLineNumber: startLine,
+      startColumn: 1,
+      endLineNumber: endLine,
+      endColumn: model?.getLineMaxColumn(endLine) || 1,
+    };
+    mountedEditor.setSelection(range);
+    mountedEditor.revealRangeInCenter(range);
+    mountedEditor.focus();
+  }, [selectedReviewThread?.id, reviewNavigationNonce, mountedEditor]);
+
   // 追踪编辑器选中的代码，鼠标松开后才显示浮动按钮
   useEffect(() => {
-    const editor = monacoEditorRef.current;
+    const editor = mountedEditor;
     if (!editor) return;
     
     // 选区变化时只记录文本，不显示按钮（避免拖拽时按钮挡住鼠标）
@@ -120,8 +215,9 @@ export default function CodeEditor({
       if (selection && !selection.isEmpty()) {
         const text = editor.getModel().getValueInRange(selection);
         if (text.trim()) {
-          setSelectedCode(text.trim());
+          setSelectedCode(text);
           setSelectionStartLine(selection.startLineNumber);
+          setSelectionEndLine(selection.endLineNumber);
           // 先隐藏按钮，等 mouseup 再显示
           setSelectionWidget(null);
           return;
@@ -158,12 +254,14 @@ export default function CodeEditor({
     };
 
     editorDom?.addEventListener('mouseup', handleMouseUp);
+    editorDom?.addEventListener('keyup', handleMouseUp);
     
     return () => {
       selDisposable.dispose();
       editorDom?.removeEventListener('mouseup', handleMouseUp);
+      editorDom?.removeEventListener('keyup', handleMouseUp);
     };
-  }, [monacoEditorRef.current]);
+  }, [mountedEditor]);
 
   // 运行选中代码
   const handleRunSelection = async () => {
@@ -187,6 +285,29 @@ export default function CodeEditor({
     if (!selectedCode) return;
     setSelectionWidget(null);
     onAskAI?.(selectedCode);
+  };
+
+  const selectedReviewScope = () => ({
+    selectedCode,
+    startLine: selectionStartLine,
+    endLine: selectionEndLine,
+  });
+
+  const handleAddReviewComment = () => {
+    if (!selectedCode) return;
+    setSelectionWidget(null);
+    onAddReviewComment?.(selectedReviewScope());
+  };
+
+  const handleReviewSelectedCode = () => {
+    if (!selectedCode) return;
+    setSelectionWidget(null);
+    onReviewSelection?.(selectedReviewScope());
+  };
+
+  const handleToggleReview = () => {
+    if (!showReview) setViewMode('code');
+    onToggleReview?.();
   };
 
   // 可视化：解析选中代码中的 tensor/维度变化
@@ -446,9 +567,11 @@ export default function CodeEditor({
                 
                 {currentExplanation?.blocks && (
                   <>
-                    <button className={`comment-toggle ${showComments ? 'active' : ''}`} onClick={() => setShowComments(!showComments)} title={showComments ? t('hideComments') : t('showComments')}>
-                      {showComments ? <Eye size={14} /> : <EyeOff size={14} />}
-                    </button>
+                    {viewMode === 'notebook' && (
+                      <button className={`comment-toggle ${showComments ? 'active' : ''}`} onClick={() => setShowComments(!showComments)} title={showComments ? t('hideComments') : t('showComments')}>
+                        {showComments ? <Eye size={14} /> : <EyeOff size={14} />}
+                      </button>
+                    )}
                     <div className="view-toggle">
                       <button className={viewMode === 'code' ? 'active' : ''} onClick={() => setViewMode('code')} title={t('codeView')}>
                         <Code size={14} />
@@ -465,6 +588,18 @@ export default function CodeEditor({
                   disabled={isCurrentPrerequisitesLoading}
                 >
                   {isCurrentPrerequisitesLoading ? t('generating') : currentPrerequisites ? <><Check size={14} /> {t('prerequisites')}</> : <><GraduationCap size={14} /> {t('prerequisites')}</>}
+                </button>
+                <button
+                  type="button"
+                  className={`review-toggle-btn ${showReview ? 'active' : ''}`}
+                  onClick={handleToggleReview}
+                  title={showReview ? t('closeReview') : t('reviewTitle')}
+                >
+                  {reviewing ? <Loader2 size={14} className="spin" /> : <ScanSearch size={14} />}
+                  {t('reviewShortTitle')}
+                  {reviewThreads.filter((thread) => thread.status !== 'handled' && !thread.stale && !thread.superseded).length > 0 && (
+                    <span>{reviewThreads.filter((thread) => thread.status !== 'handled' && !thread.stale && !thread.superseded).length}</span>
+                  )}
                 </button>
                 <button className={`chat-btn ${showChat ? 'active' : ''}`} onClick={() => setShowChat(!showChat)} ref={chatBtnRef}>
                   <MessageCircle size={14} /> {t('chatTitle')}
@@ -635,12 +770,15 @@ export default function CodeEditor({
             <Editor
               height="100%"
               language={editorLanguage(currentFilePath)}
-              value={codeFiles[activeFileIndex] ? (codeBlocks ? (showComments ? codeBlocks.map(b => b.code).join('\n') : codeBlocks.map(b => stripComments(b.code)).join('\n')) : codeFiles[activeFileIndex].content) : ''}
+              value={codeFiles[activeFileIndex]?.content || ''}
               theme={appIsDarkTheme ? 'vs-dark' : 'light'}
               onMount={(editor, monaco) => {
                 handleEditorMount(editor, monaco);
+                monacoApiRef.current = monaco;
+                setMountedEditor(editor);
               }}
-              options={{ readOnly: true, minimap: { enabled: false }, fontSize: 14, lineNumbers: 'on', scrollBeyondLastLine: false, wordWrap: 'on', automaticLayout: true }}
+              onUnmount={() => setMountedEditor(null)}
+              options={{ readOnly: true, glyphMargin: true, minimap: { enabled: false }, fontSize: 14, lineNumbers: 'on', scrollBeyondLastLine: false, wordWrap: 'on', automaticLayout: true }}
             />
             {/* 调用关系浮窗 */}
             {callInfoPopup && (
@@ -686,6 +824,21 @@ export default function CodeEditor({
             {/* 选中代码浮动操作按钮 - 固定在右侧竖直排列 */}
             {selectedCode && selectionWidget && (
               <div className="selection-actions">
+                <button
+                  className="selection-action-btn comment"
+                  onClick={handleAddReviewComment}
+                  title={t('addReviewComment')}
+                >
+                  <MessageSquarePlus size={12} /> {t('addComment')}
+                </button>
+                <button
+                  className="selection-action-btn review"
+                  onClick={handleReviewSelectedCode}
+                  disabled={reviewBusy}
+                  title={t('reviewSelection')}
+                >
+                  {reviewBusy ? <Loader2 size={12} className="spin" /> : <ScanSearch size={12} />} {t('reviewSelectionShort')}
+                </button>
                 <button 
                   className="selection-action-btn run" 
                   onClick={handleRunSelection}

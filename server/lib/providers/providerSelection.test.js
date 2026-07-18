@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCodexClientOptions, buildCodexThreadOptions } from './codex.js';
-import { buildOpenAIRequest } from './openai.js';
+import { buildCodexClientOptions, buildCodexThreadOptions, codexStreamResponse } from './codex.js';
+import { buildOpenAIRequest, openAIStreamResponse } from './openai.js';
 import { buildCompatibleRequest } from './compatible.js';
 
 const featureOptions = { model: 'feature-default', temperature: 0.2, maxTokens: 500 };
@@ -52,4 +52,35 @@ test('Codex defaults to ChatGPT-authenticated HTTP transport and can opt into we
   assert.equal(http.config.model_providers.openai_http.requires_openai_auth, true);
   assert.equal(http.config.model_providers.openai_http.supports_websockets, false);
   assert.deepEqual(buildCodexClientOptions({ codexTransport: 'websocket' }), {});
+});
+
+async function* streamEvents(...events) {
+  for (const event of events) yield event;
+}
+
+test('OpenAI stream only emits DONE after a completed response', async () => {
+  const complete = openAIStreamResponse(streamEvents(
+    { type: 'response.output_text.delta', delta: 'ok' },
+    { type: 'response.completed', response: { usage: { input_tokens: 2, output_tokens: 1 } } },
+  ));
+  assert.match(await complete.text(), /data: \[DONE\]/);
+
+  const incomplete = openAIStreamResponse(streamEvents({
+    type: 'response.incomplete',
+    response: { incomplete_details: { reason: 'max_output_tokens' } },
+  }));
+  await assert.rejects(incomplete.text(), /max_output_tokens/);
+});
+
+test('Codex stream requires turn.completed before DONE', async () => {
+  const complete = codexStreamResponse(streamEvents(
+    { type: 'item.completed', item: { type: 'agent_message', text: 'ok' } },
+    { type: 'turn.completed', usage: { input_tokens: 2, output_tokens: 1 } },
+  ), { codexTimeoutMs: 1000 });
+  assert.match(await complete.text(), /data: \[DONE\]/);
+
+  const interrupted = codexStreamResponse(streamEvents(
+    { type: 'item.completed', item: { type: 'agent_message', text: 'partial' } },
+  ), { codexTimeoutMs: 1000 });
+  await assert.rejects(interrupted.text(), /未收到完成事件/);
 });

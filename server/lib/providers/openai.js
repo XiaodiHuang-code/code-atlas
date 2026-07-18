@@ -41,22 +41,36 @@ export async function callOpenAI(messages, options, config) {
   return normalize(result);
 }
 
-export async function callOpenAIStream(messages, options, config) {
-  const stream = await clientFor(config).responses.create(buildOpenAIRequest(messages, options, config, true));
+function openAIEventError(event) {
+  return event?.response?.error?.message
+    || event?.response?.incomplete_details?.reason
+    || event?.error?.message
+    || event?.message
+    || '未知错误';
+}
+
+export function openAIStreamResponse(stream) {
   const encoder = new TextEncoder();
 
   const body = new ReadableStream({
     async start(controller) {
+      let completed = false;
       try {
         for await (const event of stream) {
           if (event.type === 'response.output_text.delta' && event.delta) {
             const payload = { choices: [{ delta: { content: event.delta } }] };
             controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
           } else if (event.type === 'response.completed') {
+            completed = true;
             const normalized = normalize(event.response);
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: {} }], usage: normalized.usage })}\n\n`));
+          } else if (event.type === 'response.incomplete') {
+            throw new Error(`OpenAI 响应未完整完成：${openAIEventError(event)}`);
+          } else if (event.type === 'response.failed' || event.type === 'error') {
+            throw new Error(`OpenAI 响应失败：${openAIEventError(event)}`);
           }
         }
+        if (!completed) throw new Error('OpenAI 响应流结束前未收到完成事件');
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         controller.close();
       } catch (error) {
@@ -66,4 +80,9 @@ export async function callOpenAIStream(messages, options, config) {
   });
 
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+export async function callOpenAIStream(messages, options, config) {
+  const stream = await clientFor(config).responses.create(buildOpenAIRequest(messages, options, config, true));
+  return openAIStreamResponse(stream);
 }

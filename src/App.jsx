@@ -3,6 +3,7 @@ import { Star, AlertCircle, ArrowLeft, Compass, Settings, Network, Loader2, Hard
 import Sidebar from './components/Sidebar';
 import CodeEditor from './components/CodeEditor';
 import ChatSidebar from './components/ChatSidebar';
+import ReviewSidebar from './components/ReviewSidebar';
 import Tour from './components/Tour';
 import ResizeHandle from './components/ResizeHandle';
 import HomePage from './components/HomePage';
@@ -28,6 +29,12 @@ function App() {
   const s = useAppState();
   const a = useAppActions(s);
   const projectSummary = getProjectSummaryMetrics(s);
+  const showAssistantSidebar = s.showChat || s.showReview;
+  const setChatVisible = (next) => {
+    const visible = typeof next === 'function' ? next(s.showChat) : next;
+    s.setShowChat(visible);
+    if (visible) s.setShowReview(false);
+  };
 
   const showFullscreenPage = false;
   const runProjectAction = (event, action) => {
@@ -138,7 +145,7 @@ function App() {
             },
           )}</p>
 
-          <div className={`code-layout ${s.showChat ? 'with-chat' : ''} ${s.isFullscreen ? 'fullscreen' : ''}`}>
+          <div className={`code-layout ${showAssistantSidebar ? 'with-chat' : ''} ${s.isFullscreen ? 'fullscreen' : ''}`}>
             <Sidebar
               repoData={s.repoData} codeFiles={s.codeFiles} activeFileIndex={s.activeFileIndex}
               fileExplanations={s.fileExplanations} collapsedSections={s.collapsedSections}
@@ -152,7 +159,7 @@ function App() {
               codeFiles={s.codeFiles} activeFileIndex={s.activeFileIndex}
               loadingFilePath={s.loadingFilePath} currentExplanation={a.currentExplanation}
               explaining={s.explaining} explainingFilePath={s.explainingFilePath} handleExplainFile={a.handleExplainFile}
-              showChat={s.showChat} setShowChat={s.setShowChat}
+              showChat={s.showChat} setShowChat={setChatVisible}
               editorRef={s.editorRef} explainBtnRef={s.explainBtnRef} chatBtnRef={s.chatBtnRef}
               isFullscreen={s.isFullscreen} setIsFullscreen={s.setIsFullscreen}
               callTreeData={s.callTreeData} callTreeLoading={s.callTreeLoading}
@@ -165,20 +172,57 @@ function App() {
               }}
               onAskAI={(code) => {
                 const message = t('selectionAskPrompt', { code });
-                s.setShowChat(true);
+                setChatVisible(true);
                 a.sendChat(message);
               }}
+              showReview={s.showReview}
+              reviewThreads={a.currentReviewThreads}
+              selectedReviewThread={a.selectedReviewThread}
+              reviewNavigationNonce={s.reviewNavigationNonce}
+              reviewing={s.reviewingFilePath === a.currentFilePath}
+              reviewBusy={Boolean(s.reviewingFilePath || s.replyingReviewThreadId)}
+              onToggleReview={s.showReview ? a.closeReview : a.openReview}
+              onAddReviewComment={a.beginManualReviewComment}
+              onReviewSelection={a.runSelectionReview}
+              onSelectReviewThread={a.selectReviewThread}
             />
 
-            {s.showChat && <ResizeHandle position="right" onResize={s.setChatWidth} minWidth={280} maxWidth={600} />}
+            {showAssistantSidebar && <ResizeHandle position="right" onResize={s.setChatWidth} minWidth={300} maxWidth={600} />}
             <ChatSidebar
-              showChat={s.showChat} setShowChat={s.setShowChat}
+              showChat={s.showChat} setShowChat={setChatVisible}
               chatHistory={a.chatHistory} chatInput={s.chatInput}
               setChatInput={s.setChatInput} chatLoading={s.chatLoading}
               handleSendChat={a.sendChat} width={s.chatWidth}
               historiesByFile={s.chatHistories}
               currentFilePath={a.currentFilePath}
               onSelectHistory={a.handleFileClick}
+            />
+            <ReviewSidebar
+              show={s.showReview}
+              onClose={a.closeReview}
+              width={s.chatWidth}
+              filePath={a.currentFilePath}
+              threads={a.currentReviewThreads}
+              summary={a.currentReviewSummary}
+              selectedThreadId={s.selectedReviewThreadId}
+              onSelectThread={a.selectReviewThread}
+              onJumpToThread={a.selectReviewThread}
+              onReply={a.replyToReviewThread}
+              onToggleHandled={a.toggleReviewThreadHandled}
+              replyInput={s.reviewReplyInput}
+              setReplyInput={s.setReviewReplyInput}
+              replying={Boolean(s.replyingReviewThreadId)}
+              replyingThreadId={s.replyingReviewThreadId}
+              reviewing={s.reviewingFilePath === a.currentFilePath}
+              reviewBusy={Boolean(s.reviewingFilePath || s.replyingReviewThreadId)}
+              reviewDisabled={s.loadingFilePath === a.currentFilePath || /^(?:\/\/|#)\s*加载/.test(s.codeFiles[s.activeFileIndex]?.content || '')}
+              onRunFileReview={a.runFileReview}
+              error={s.reviewError}
+              draftSelection={s.reviewDraftSelection}
+              manualCommentInput={s.manualCommentInput}
+              setManualCommentInput={s.setManualCommentInput}
+              onSubmitManualComment={a.submitManualReviewComment}
+              onCancelManualComment={a.cancelManualReviewComment}
             />
           </div>
         </section>

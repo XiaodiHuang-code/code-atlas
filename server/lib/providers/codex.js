@@ -83,20 +83,13 @@ export async function callCodex(messages, options, config) {
   }
 }
 
-export async function callCodexStream(messages, options, config) {
-  const signal = timeoutSignal(config);
-  const thread = codexClient(config).startThread(buildCodexThreadOptions(options, config));
-  let events;
-  try {
-    ({ events } = await thread.runStreamed(transcript(messages), { signal }));
-  } catch (error) {
-    throw codexError(error, config);
-  }
+export function codexStreamResponse(events, config) {
   const encoder = new TextEncoder();
 
   const body = new ReadableStream({
     async start(controller) {
       let emitted = '';
+      let completed = false;
       try {
         for await (const event of events) {
           if ((event.type === 'item.updated' || event.type === 'item.completed') && event.item?.type === 'agent_message') {
@@ -107,12 +100,14 @@ export async function callCodexStream(messages, options, config) {
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content: delta } }] })}\n\n`));
             }
           } else if (event.type === 'turn.completed') {
+            completed = true;
             const usage = normalizedResult('', event.usage).usage;
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: {} }], usage })}\n\n`));
           } else if (event.type === 'turn.failed' || event.type === 'error') {
             throw new Error(event.error?.message || event.message || 'Codex 执行失败');
           }
         }
+        if (!completed) throw new Error('Codex 响应流结束前未收到完成事件');
         controller.enqueue(encoder.encode('data: [DONE]\n\n'));
         controller.close();
       } catch (error) {
@@ -122,4 +117,16 @@ export async function callCodexStream(messages, options, config) {
   });
 
   return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } });
+}
+
+export async function callCodexStream(messages, options, config) {
+  const signal = timeoutSignal(config);
+  const thread = codexClient(config).startThread(buildCodexThreadOptions(options, config));
+  let events;
+  try {
+    ({ events } = await thread.runStreamed(transcript(messages), { signal }));
+  } catch (error) {
+    throw codexError(error, config);
+  }
+  return codexStreamResponse(events, config);
 }

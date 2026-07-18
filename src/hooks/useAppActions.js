@@ -1,7 +1,8 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useRef } from 'react';
 import {
   searchGitHubProjects, getTrendingGitHubProjects, getFileContent, explainFile, chatAboutCode,
   parsePythonDependencies, getDependencyGraph, getFileOverviewDescriptions, analyzeLocalProject,
+  reviewCode, replyToReview,
 } from '../api';
 import { generateCallTree, isSymbolSource } from '../../shared/analysis/symbolGraph.js';
 import { prepareLocalDirectory, prepareLocalZip } from '../lib/localProject';
@@ -13,12 +14,33 @@ import {
   migrateLegacyAnalysisCache,
   storeAnalysisForLanguage,
 } from '../lib/fileAnalysisCache';
+import {
+  appendReviewMessage,
+  createManualReviewThread,
+  createReviewThreadsFromFindings,
+  getReviewThreadsForFile,
+  markReviewMessageFailed,
+  mergeAIReviewThreads,
+  reconcileReviewThreadsForFile,
+  setReviewThreadStatus,
+  supersedeMissingAIReviewThreads,
+  upsertReviewThreads,
+} from '../lib/reviewThreads';
 
 /**
  * App 组件的所有 actions / effects / handlers
  */
 export function useAppActions(s) {
   const { language, t } = useI18n();
+  const reviewRequestSequenceRef = useRef(0);
+  const replyRequestSequenceRef = useRef(0);
+  const reviewOperationRef = useRef(null);
+  const projectKeyRef = useRef(s.projectCacheKey);
+  const codeFilesRef = useRef(s.codeFiles);
+  const reviewThreadsRef = useRef(s.reviewThreadsByFile);
+  projectKeyRef.current = s.projectCacheKey;
+  codeFilesRef.current = s.codeFiles;
+  reviewThreadsRef.current = s.reviewThreadsByFile;
   // ---- 引导步骤定义 ----
   const tourSteps = [
     { ref: s.sidebarRef, title: t('tourFilesTitle'), desc: t('tourFilesDesc'), position: 'right' },
@@ -29,6 +51,9 @@ export function useAppActions(s) {
 
   // ---- 重置项目状态 ----
   const resetProjectState = useCallback(() => {
+    reviewRequestSequenceRef.current += 1;
+    replyRequestSequenceRef.current += 1;
+    reviewOperationRef.current = null;
     s.setProjectCacheKey(null);
     s.setCodeFiles([]);
     s.setRepoData(null);
@@ -39,6 +64,17 @@ export function useAppActions(s) {
     s.setExpandedFolders({});
     s.setShowChat(false);
     s.setChatInput('');
+    s.setShowReview(false);
+    s.setReviewThreadsByFile({});
+    s.setReviewSummariesByFile({});
+    s.setSelectedReviewThreadId(null);
+    s.setReviewNavigationNonce(0);
+    s.setReviewDraftSelection(null);
+    s.setManualCommentInput('');
+    s.setReviewReplyInput('');
+    s.setReviewingFilePath(null);
+    s.setReplyingReviewThreadId(null);
+    s.setReviewError('');
     s.setCallTreeData(null);
     s.setCallTreeLoading(false);
     s.setShowCallTreeGraph(false);
@@ -113,6 +149,8 @@ export function useAppActions(s) {
 
   // ---- 对话历史 ----
   const currentFilePath = s.codeFiles[s.activeFileIndex]?.path;
+  const currentFilePathRef = useRef(currentFilePath);
+  currentFilePathRef.current = currentFilePath;
   const chatHistory = s.chatHistories[currentFilePath] || [];
   const setChatHistory = (updater) => {
     s.setChatHistories(prev => ({
@@ -120,6 +158,326 @@ export function useAppActions(s) {
       [currentFilePath]: typeof updater === 'function' ? updater(prev[currentFilePath] || []) : updater
     }));
   };
+  const currentReviewThreads = getReviewThreadsForFile(
+    s.reviewThreadsByFile,
+    currentFilePath,
+    { status: 'all', includeStale: true },
+  );
+  const selectedReviewThread = currentReviewThreads.find(
+    (thread) => thread.id === s.selectedReviewThreadId,
+  ) || null;
+  const currentReviewSummaryRecord = s.reviewSummariesByFile[currentFilePath];
+  const currentReviewSummary = currentReviewSummaryRecord?.summary
+    ? `${t(currentReviewSummaryRecord.scope === 'selection' ? 'reviewLatestSelectionSummary' : 'reviewLatestFileSummary')}: ${currentReviewSummaryRecord.summary}`
+    : '';
+
+  const openReview = () => {
+    s.setShowReview(true);
+    s.setShowChat(false);
+    s.setReviewError('');
+  };
+
+  const closeReview = () => {
+    s.setShowReview(false);
+    s.setReviewDraftSelection(null);
+    s.setManualCommentInput('');
+  };
+
+  const selectReviewThread = (threadOrId) => {
+    const id = typeof threadOrId === 'string' ? threadOrId : threadOrId?.id;
+    if (!id) return;
+    openReview();
+    if (id !== s.selectedReviewThreadId) s.setReviewReplyInput('');
+    s.setSelectedReviewThreadId(id);
+    s.setReviewNavigationNonce((value) => value + 1);
+  };
+
+  const beginManualReviewComment = (selection) => {
+    if (!currentFilePath || !selection?.selectedCode?.trim()) return;
+    openReview();
+    s.setSelectedReviewThreadId(null);
+    s.setReviewReplyInput('');
+    s.setManualCommentInput('');
+    s.setReviewDraftSelection({ ...selection, filePath: currentFilePath });
+  };
+
+  const cancelManualReviewComment = () => {
+    s.setReviewDraftSelection(null);
+    s.setManualCommentInput('');
+  };
+
+  const submitManualReviewComment = (content) => {
+    const draft = s.reviewDraftSelection;
+    const file = s.codeFiles.find((item) => item.path === draft?.filePath);
+    if (!draft || !file || !content?.trim()) return;
+    try {
+      const thread = createManualReviewThread({
+        filePath: file.path,
+        fileContent: file.content,
+        startLine: draft.startLine,
+        endLine: draft.endLine,
+        selectedCode: draft.selectedCode,
+        content,
+      });
+      s.setReviewThreadsByFile((current) => upsertReviewThreads(current, thread));
+      s.setSelectedReviewThreadId(thread.id);
+      s.setReviewNavigationNonce((value) => value + 1);
+      cancelManualReviewComment();
+    } catch (error) {
+      s.setReviewError(error.message || t('reviewAddFailed'));
+    }
+  };
+
+  const reviewContextForFile = (filePath) => {
+    const overview = s.fileOverviewData || {};
+    const dependencies = overview.dependencies?.[filePath] || [];
+    const importedBy = Object.entries(overview.dependencies || {})
+      .filter(([, targets]) => Array.isArray(targets) && targets.includes(filePath))
+      .map(([path]) => path);
+    const info = (overview.fileInfos || []).find((item) => item.path === filePath) || {};
+    return {
+      staticAnalysisOnly: true,
+      imports: info.imports || [],
+      functions: info.functions || [],
+      classes: info.classes || [],
+      downstreamFiles: dependencies,
+      upstreamFiles: importedBy,
+    };
+  };
+
+  const runReview = async (scope = null) => {
+    const file = s.codeFiles[s.activeFileIndex];
+    if (!file || reviewOperationRef.current || s.reviewingFilePath || s.replyingReviewThreadId) return;
+    const requestedPath = file.path;
+    if (s.loadingFilePath === requestedPath || /^(?:\/\/|#)\s*加载/.test(file.content || '')) {
+      openReview();
+      s.setReviewError(t('reviewSourceLoading'));
+      return;
+    }
+    const requestId = ++reviewRequestSequenceRef.current;
+    reviewOperationRef.current = { type: 'review', id: requestId };
+    const requestedProjectKey = s.projectCacheKey;
+    const requestedSourceContent = file.content;
+    const requestIsCurrent = () => {
+      if (reviewRequestSequenceRef.current !== requestId || projectKeyRef.current !== requestedProjectKey) return false;
+      const latestFile = codeFilesRef.current.find((item) => item.path === requestedPath);
+      return Boolean(latestFile) && latestFile.content === requestedSourceContent;
+    };
+    const reviewScope = scope ? 'selection' : 'file';
+    openReview();
+    s.setReviewDraftSelection(null);
+    s.setManualCommentInput('');
+    s.setReviewReplyInput('');
+    s.setReviewError('');
+    s.setReviewingFilePath(requestedPath);
+    try {
+      const result = await reviewCode({
+        filePath: requestedPath,
+        fileContent: file.content,
+        repoName: s.selectedRepo?.full_name || s.selectedRepo?.name || s.repoData?.repoName || 'current project',
+        language,
+        scope,
+        context: reviewContextForFile(requestedPath),
+      });
+      const createdThreads = createReviewThreadsFromFindings({
+        filePath: requestedPath,
+        fileContent: file.content,
+        findings: result.findings,
+        reviewScope,
+        reviewTarget: scope,
+      });
+      if (!requestIsCurrent()) {
+        if (reviewRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
+          s.setReviewError(t('reviewSourceChangedDuringRun'));
+        }
+        return;
+      }
+      const identifiedThreads = mergeAIReviewThreads(currentReviewThreads, createdThreads, reviewScope);
+      s.setReviewThreadsByFile((current) => {
+        if (!requestIsCurrent()) return current;
+        const existing = Array.isArray(current?.[requestedPath]) ? current[requestedPath] : [];
+        const mergedThreads = mergeAIReviewThreads(existing, identifiedThreads, reviewScope);
+        const historicalThreads = supersedeMissingAIReviewThreads(existing, mergedThreads, {
+          reviewScope,
+          reviewTarget: scope,
+        });
+        return upsertReviewThreads({ ...current, [requestedPath]: historicalThreads }, mergedThreads);
+      });
+      s.setReviewSummariesByFile((current) => requestIsCurrent() ? ({
+        ...current,
+        [requestedPath]: {
+          summary: result.summary,
+          scope: reviewScope,
+          findingCount: createdThreads.length,
+          reviewedAt: new Date().toISOString(),
+        },
+      }) : current);
+      if (requestIsCurrent() && currentFilePathRef.current === requestedPath) {
+        s.setSelectedReviewThreadId(identifiedThreads[0]?.id || null);
+        if (identifiedThreads[0]) s.setReviewNavigationNonce((value) => value + 1);
+      }
+    } catch (error) {
+      if (reviewRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
+        s.setReviewError(error.message || t('reviewFailed'));
+      }
+    } finally {
+      if (reviewRequestSequenceRef.current === requestId) {
+        s.setReviewingFilePath((current) => current === requestedPath ? null : current);
+      }
+      if (reviewOperationRef.current?.type === 'review' && reviewOperationRef.current.id === requestId) {
+        reviewOperationRef.current = null;
+      }
+    }
+  };
+
+  const runFileReview = () => runReview(null);
+  const runSelectionReview = (selection) => {
+    if (!selection?.selectedCode?.trim()) return;
+    return runReview({
+      startLine: selection.startLine,
+      endLine: selection.endLine,
+      selectedCode: selection.selectedCode,
+    });
+  };
+
+  const updateStreamingReviewReply = (collection, filePath, threadId, messageId, content) => {
+    const threads = Array.isArray(collection?.[filePath]) ? collection[filePath] : [];
+    return {
+      ...collection,
+      [filePath]: threads.map((thread) => {
+        if (thread.id !== threadId) return thread;
+        const messages = Array.isArray(thread.messages) ? thread.messages : [];
+        const index = messages.findIndex((message) => message.id === messageId);
+        const reply = { id: messageId, role: 'assistant', content, createdAt: new Date().toISOString() };
+        return {
+          ...thread,
+          messages: index >= 0
+            ? messages.map((message, messageIndex) => messageIndex === index ? reply : message)
+            : [...messages, reply],
+          updatedAt: reply.createdAt,
+        };
+      }),
+    };
+  };
+
+  const replyToReviewThread = async (threadId, directMessage) => {
+    const message = directMessage?.trim() || s.reviewReplyInput.trim();
+    const thread = currentReviewThreads.find((item) => item.id === threadId);
+    const file = s.codeFiles.find((item) => item.path === thread?.filePath);
+    if (!thread || !file || !message || reviewOperationRef.current || s.replyingReviewThreadId || s.reviewingFilePath) return;
+    if (thread.stale) {
+      s.setReviewError(t('reviewStaleHint'));
+      return;
+    }
+    if (thread.superseded) {
+      s.setReviewError(t('reviewSupersededHint'));
+      return;
+    }
+    const requestId = ++replyRequestSequenceRef.current;
+    reviewOperationRef.current = { type: 'reply', id: requestId };
+    const requestedProjectKey = s.projectCacheKey;
+    const requestedSourceContent = file.content;
+    const latestThread = () => (reviewThreadsRef.current?.[file.path] || [])
+      .find((item) => item?.id === threadId);
+    const requestIsCurrent = () => {
+      if (replyRequestSequenceRef.current !== requestId || projectKeyRef.current !== requestedProjectKey) return false;
+      const latestFile = codeFilesRef.current.find((item) => item.path === file.path);
+      const currentThread = latestThread();
+      return Boolean(latestFile)
+        && latestFile.content === requestedSourceContent
+        && Boolean(currentThread)
+        && !currentThread.stale
+        && !currentThread.superseded;
+    };
+    const replyId = `review-reply-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let userMessageCommitted = false;
+    const commitUserMessage = () => {
+      if (userMessageCommitted || !requestIsCurrent()) return;
+      userMessageCommitted = true;
+      s.setReviewThreadsByFile((current) => appendReviewMessage(current, threadId, {
+        role: 'user', content: message,
+      }, { reopen: true }));
+    };
+    s.setReviewReplyInput('');
+    s.setReviewError('');
+    s.setReplyingReviewThreadId(threadId);
+    try {
+      const response = await replyToReview({
+        filePath: file.path,
+        fileContent: file.content,
+        repoName: s.selectedRepo?.full_name || s.selectedRepo?.name || s.repoData?.repoName || 'current project',
+        thread,
+        message,
+        language,
+      }, (partialContent) => {
+        if (!requestIsCurrent()) return;
+        commitUserMessage();
+        s.setReviewThreadsByFile((current) => updateStreamingReviewReply(
+          current, file.path, threadId, replyId, partialContent,
+        ));
+      });
+      if (!requestIsCurrent()) {
+        if (replyRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
+          const currentThread = latestThread();
+          s.setReviewError(t(currentThread?.superseded
+            ? 'reviewSupersededHint'
+            : currentThread?.stale ? 'reviewStaleHint' : 'reviewSourceChangedDuringRun'));
+        }
+        return;
+      }
+      commitUserMessage();
+      if (response) {
+        s.setReviewThreadsByFile((current) => updateStreamingReviewReply(
+          current, file.path, threadId, replyId, response,
+        ));
+      }
+    } catch (error) {
+      if (replyRequestSequenceRef.current === requestId && projectKeyRef.current === requestedProjectKey) {
+        if (!userMessageCommitted) s.setReviewReplyInput(message);
+        else s.setReviewThreadsByFile((current) => markReviewMessageFailed(current, threadId, replyId));
+        s.setReviewError(error.message || t('reviewReplyFailed'));
+      }
+    } finally {
+      if (replyRequestSequenceRef.current === requestId) {
+        s.setReplyingReviewThreadId((current) => current === threadId ? null : current);
+      }
+      if (reviewOperationRef.current?.type === 'reply' && reviewOperationRef.current.id === requestId) {
+        reviewOperationRef.current = null;
+      }
+    }
+  };
+
+  const toggleReviewThreadHandled = (threadId) => {
+    const thread = currentReviewThreads.find((item) => item.id === threadId);
+    if (!thread) return;
+    s.setReviewThreadsByFile((current) => setReviewThreadStatus(
+      current,
+      threadId,
+      thread.status === 'handled' ? 'open' : 'handled',
+    ));
+  };
+
+  useEffect(() => {
+    s.setSelectedReviewThreadId(null);
+    s.setReviewDraftSelection(null);
+    s.setManualCommentInput('');
+    s.setReviewReplyInput('');
+    s.setReviewError('');
+  }, [currentFilePath]);
+
+  const currentReviewFileContent = s.codeFiles[s.activeFileIndex]?.content || '';
+  const currentReviewThreadCount = Array.isArray(s.reviewThreadsByFile[currentFilePath])
+    ? s.reviewThreadsByFile[currentFilePath].length
+    : 0;
+  useEffect(() => {
+    if (!currentFilePath || !currentReviewThreadCount) return;
+    if (/^(?:\/\/|#)\s*加载/.test(currentReviewFileContent)) return;
+    s.setReviewThreadsByFile((current) => reconcileReviewThreadsForFile(
+      current,
+      currentFilePath,
+      currentReviewFileContent,
+    ));
+  }, [currentFilePath, currentReviewFileContent, currentReviewThreadCount]);
 
   const toggleSection = (section) => s.setCollapsedSections(prev => ({ ...prev, [section]: !prev[section] }));
   const toggleFolder = (folderPath) => s.setExpandedFolders(prev => ({ ...prev, [folderPath]: !prev[folderPath] }));
@@ -168,6 +526,8 @@ export function useAppActions(s) {
       aiDescriptionStatus: cachedOverview.aiDescriptionStatus === 'loading' ? 'pending' : cachedOverview.aiDescriptionStatus,
     } : null);
     s.setChatHistories(snapshot.chatHistories || {});
+    s.setReviewThreadsByFile(snapshot.reviewThreadsByFile || {});
+    s.setReviewSummariesByFile(snapshot.reviewSummariesByFile || {});
     s.setFileExplanations(snapshot.fileExplanations || {});
     s.setCallTreeData(snapshot.callTreeData || null);
     s.setActiveFileIndex(Math.min(snapshot.activeFileIndex || 0, Math.max(0, (snapshot.codeFiles?.length || 1) - 1)));
@@ -272,6 +632,8 @@ export function useAppActions(s) {
           fileContents: s.fileContents,
           fileOverviewData: s.fileOverviewData,
           chatHistories: s.chatHistories,
+          reviewThreadsByFile: s.reviewThreadsByFile,
+          reviewSummariesByFile: s.reviewSummariesByFile,
           fileExplanations: s.fileExplanations,
           callTreeData: s.callTreeData,
           activeFileIndex: s.activeFileIndex,
@@ -281,7 +643,8 @@ export function useAppActions(s) {
     return () => clearTimeout(timer);
   }, [
     s.projectCacheKey, s.selectedRepo, s.loading, s.repoData, s.codeFiles, s.fileContents,
-    s.fileOverviewData, s.chatHistories, s.fileExplanations, s.callTreeData, s.activeFileIndex,
+    s.fileOverviewData, s.chatHistories, s.reviewThreadsByFile, s.reviewSummariesByFile,
+    s.fileExplanations, s.callTreeData, s.activeFileIndex,
   ]);
 
   const handleReset = (keepSearchResults = false) => {
@@ -585,5 +948,10 @@ export function useAppActions(s) {
     handleFileClick, loadFileSource, handleExplainFile, currentExplanation,
     // 聊天
     sendChat,
+    // 只读审查与行内评论
+    currentReviewThreads, currentReviewSummary, selectedReviewThread,
+    openReview, closeReview, selectReviewThread,
+    beginManualReviewComment, cancelManualReviewComment, submitManualReviewComment,
+    runFileReview, runSelectionReview, replyToReviewThread, toggleReviewThreadHandled,
   };
 }

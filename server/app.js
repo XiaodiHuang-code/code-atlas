@@ -8,11 +8,12 @@ import dependenciesRouter from './routes/dependencies.js';
 import fileRouter from './routes/file.js';
 import localRouter from './routes/local.js';
 import repoRouter from './routes/repo.js';
+import { createReviewRouter } from './routes/review.js';
 import searchRouter from './routes/search.js';
 
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ production = process.env.NODE_ENV === 'production' } = {}) {
+export function createApp({ production = process.env.NODE_ENV === 'production', reviewService } = {}) {
   const app = express();
 
   app.use(cors());
@@ -24,6 +25,7 @@ export function createApp({ production = process.env.NODE_ENV === 'production' }
   app.use('/api/repo/local', localRouter);
   app.use('/api/file', fileRouter);
   app.use('/api/chat/code', chatRouter);
+  app.use('/api/review', createReviewRouter(reviewService));
   app.use('/api/config', configRouter);
 
   app.get('/health', (_request, response) => {

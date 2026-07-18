@@ -404,7 +404,8 @@
 .code-layout.fullscreen .file-sidebar,
 .code-layout.fullscreen .code-main,
 .code-layout.fullscreen .code-editor-wrapper,
-.code-layout.fullscreen .chat-sidebar {
+.code-layout.fullscreen .chat-sidebar,
+.code-layout.fullscreen .review-sidebar {
   height: 100%;
 }
 

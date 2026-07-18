@@ -1,4 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_BASE || '';
+const API_BASE = import.meta.env?.VITE_API_BASE || '';
 
 function jsonHeaders(extra = {}) {
   return { 'Content-Type': 'application/json', ...extra };
@@ -197,6 +197,97 @@ export async function chatAboutCode(filePath, fileContent, chatHistory, message,
     }
   }
   
+  return fullContent;
+}
+
+export async function reviewCode({
+  filePath,
+  fileContent,
+  repoName,
+  language = 'zh',
+  scope,
+  context,
+}) {
+  const response = await fetch(`${API_BASE}/api/review/file`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify({ filePath, fileContent, repoName, language, scope, context }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) throw new Error(data.error || 'AI code review failed');
+  return {
+    summary: typeof data.summary === 'string' ? data.summary : '',
+    findings: Array.isArray(data.findings) ? data.findings : [],
+  };
+}
+
+export async function replyToReview({
+  filePath,
+  fileContent,
+  repoName,
+  thread,
+  message,
+  language = 'zh',
+}, onChunk) {
+  const response = await fetch(`${API_BASE}/api/review/reply`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify({ filePath, fileContent, repoName, thread, message, language }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'Review reply failed');
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('The response stream is unavailable');
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullContent = '';
+  let streamError = '';
+  let sawDone = false;
+
+  const consumeLine = (line) => {
+    const match = line.match(/^data:\s?(.*)$/);
+    if (!match) return;
+    const payload = match[1].trim();
+    if (payload === '[DONE]') {
+      sawDone = true;
+      return;
+    }
+    try {
+      const data = JSON.parse(payload);
+      if (data.error) {
+        streamError = String(data.error);
+        return;
+      }
+      const finishReason = data.choices?.[0]?.finish_reason;
+      if (finishReason && finishReason !== 'stop') {
+        streamError = `The review reply stopped before completion (${finishReason})`;
+        return;
+      }
+      const content = data.choices?.[0]?.delta?.content ?? data.content ?? data.chunk;
+      if (!content) return;
+      fullContent += content;
+      onChunk?.(fullContent);
+    } catch {
+      streamError = 'The review reply stream contained malformed data';
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() || '';
+    lines.forEach(consumeLine);
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) consumeLine(buffer.trim());
+  if (streamError) throw new Error(streamError);
+  if (!sawDone) throw new Error('The review reply stream ended before completion');
+  if (!fullContent.trim()) throw new Error('The AI returned an empty review reply');
   return fullContent;
 }
 

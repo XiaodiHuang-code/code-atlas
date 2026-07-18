@@ -61,6 +61,18 @@ export function useAppState() {
   const [chatInput, setChatInput] = useState('');
   const [chatLoading, setChatLoading] = useState(false);
 
+  const [showReview, setShowReview] = useState(false);
+  const [reviewThreadsByFile, setReviewThreadsByFile] = useState({});
+  const [reviewSummariesByFile, setReviewSummariesByFile] = useState({});
+  const [selectedReviewThreadId, setSelectedReviewThreadId] = useState(null);
+  const [reviewNavigationNonce, setReviewNavigationNonce] = useState(0);
+  const [reviewDraftSelection, setReviewDraftSelection] = useState(null);
+  const [manualCommentInput, setManualCommentInput] = useState('');
+  const [reviewReplyInput, setReviewReplyInput] = useState('');
+  const [reviewingFilePath, setReviewingFilePath] = useState(null);
+  const [replyingReviewThreadId, setReplyingReviewThreadId] = useState(null);
+  const [reviewError, setReviewError] = useState('');
+
   const [showTour, setShowTour] = useState(false);
   const [tourStep, setTourStep] = useState(0);
   const [spotlightStyle, setSpotlightStyle] = useState({});
@@ -95,6 +107,16 @@ export function useAppState() {
     sidebarWidth, setSidebarWidth, chatWidth, setChatWidth,
     showChat, setShowChat, chatHistories, setChatHistories,
     chatInput, setChatInput, chatLoading, setChatLoading,
+    showReview, setShowReview, reviewThreadsByFile, setReviewThreadsByFile,
+    reviewSummariesByFile, setReviewSummariesByFile,
+    selectedReviewThreadId, setSelectedReviewThreadId,
+    reviewNavigationNonce, setReviewNavigationNonce,
+    reviewDraftSelection, setReviewDraftSelection,
+    manualCommentInput, setManualCommentInput,
+    reviewReplyInput, setReviewReplyInput,
+    reviewingFilePath, setReviewingFilePath,
+    replyingReviewThreadId, setReplyingReviewThreadId,
+    reviewError, setReviewError,
     showTour, setShowTour, tourStep, setTourStep,
     spotlightStyle, setSpotlightStyle, tooltipStyle, setTooltipStyle,
     sidebarRef, editorRef, explainBtnRef, chatBtnRef, urlRestoredRef,
