@@ -36,9 +36,8 @@ import '../styles/architecture-overview.css';
 
 const NODE_WIDTH = 176;
 const NODE_HEIGHT = 68;
-const ROW_GAP = 30;
-const COLUMN_GAP = 94;
-const GROUP_COLUMN_GAP = 38;
+const NODE_GAP = 34;
+const LAYER_GAP = 96;
 const CANVAS_PADDING = 72;
 const MIN_ZOOM = 0.28;
 const MAX_ZOOM = 1.8;
@@ -76,7 +75,7 @@ const COPY = {
     leaf: '基础模块',
     isolated: '孤立模块',
     graph: '模块关系图',
-    graphHint: '箭头从使用方指向依赖方 · 双击模块进入内部',
+    graphHint: '从上到下分层：使用方 → 依赖方 · 双击模块进入内部',
     direct: '直接关系',
     fullChain: '完整链路',
     clearTrace: '清除追踪',
@@ -200,7 +199,7 @@ const COPY = {
     leaf: 'Foundation modules',
     isolated: 'Isolated modules',
     graph: 'Module dependency map',
-    graphHint: 'Arrows point from consumers to dependencies · Double-click to drill in',
+    graphHint: 'Layered top to bottom: consumers → dependencies · Double-click to drill in',
     direct: 'Direct',
     fullChain: 'Full chain',
     clearTrace: 'Clear trace',
@@ -604,52 +603,123 @@ function layoutGraph(modules, edges) {
     }),
   }));
 
-  const desiredRows = Math.max(6, Math.min(11, Math.ceil(modules.length / Math.max(4, layers.length))));
-  const layerStarts = [];
-  let xCursor = CANVAS_PADDING;
-  for (const layer of layers) {
-    const columns = Math.max(1, Math.ceil(layer.members.length / desiredRows));
-    layerStarts.push(xCursor);
-    xCursor += columns * NODE_WIDTH + (columns - 1) * GROUP_COLUMN_GAP + COLUMN_GAP;
+  // Match the existing dependency graph: every dependency depth gets one
+  // horizontal row. A few barycentric sweeps keep adjacent rows aligned and
+  // reduce crossings without inventing extra visual levels.
+  const rankById = new Map();
+  layers.forEach((layer) => layer.members.forEach((id) => rankById.set(id, layer.rank)));
+  const incoming = new Map(ids.map((id) => [id, []]));
+  const outgoing = new Map(ids.map((id) => [id, []]));
+  edges.forEach((edge) => {
+    incoming.get(edge.to)?.push(edge.from);
+    outgoing.get(edge.from)?.push(edge.to);
+  });
+
+  const normalizedOrder = () => {
+    const order = new Map();
+    layers.forEach((layer) => {
+      const denominator = Math.max(1, layer.members.length - 1);
+      layer.members.forEach((id, index) => order.set(id, index / denominator));
+    });
+    return order;
+  };
+  const reorder = (layer, neighbors, order, direction) => {
+    const previous = new Map(layer.members.map((id, index) => [id, index]));
+    layer.members.sort((a, b) => {
+      const score = (id) => {
+        const relevant = (neighbors.get(id) || []).filter((neighbor) => direction * ((rankById.get(id) || 0) - (rankById.get(neighbor) || 0)) > 0);
+        return relevant.length
+          ? relevant.reduce((sum, neighbor) => sum + (order.get(neighbor) ?? 0.5), 0) / relevant.length
+          : null;
+      };
+      const aScore = score(a);
+      const bScore = score(b);
+      if (aScore === null && bScore !== null) return 1;
+      if (aScore !== null && bScore === null) return -1;
+      if (aScore !== null && bScore !== null && aScore !== bScore) return aScore - bScore;
+      return previous.get(a) - previous.get(b);
+    });
+  };
+  for (let pass = 0; pass < 3; pass += 1) {
+    let order = normalizedOrder();
+    for (let index = 1; index < layers.length; index += 1) {
+      reorder(layers[index], incoming, order, 1);
+      order = normalizedOrder();
+    }
+    order = normalizedOrder();
+    for (let index = layers.length - 2; index >= 0; index -= 1) {
+      reorder(layers[index], outgoing, order, -1);
+      order = normalizedOrder();
+    }
   }
-  const canvasWidth = Math.max(760, xCursor - COLUMN_GAP + CANVAS_PADDING);
-  const visibleRows = Math.min(desiredRows, Math.max(...layers.map((layer) => Math.min(desiredRows, layer.members.length))));
-  const canvasHeight = Math.max(480, CANVAS_PADDING * 2 + visibleRows * NODE_HEIGHT + Math.max(0, visibleRows - 1) * ROW_GAP);
+
+  const layerWidths = layers.map((layer) => (
+    layer.members.length * NODE_WIDTH + Math.max(0, layer.members.length - 1) * NODE_GAP
+  ));
+  const graphHeight = layers.length * NODE_HEIGHT + Math.max(0, layers.length - 1) * LAYER_GAP;
+  const canvasWidth = Math.max(760, Math.max(...layerWidths) + CANVAS_PADDING * 2);
+  const canvasHeight = Math.max(480, graphHeight + CANVAS_PADDING * 2);
+  const yStart = (canvasHeight - graphHeight) / 2;
   const positions = {};
 
   layers.forEach((layer, layerIndex) => {
-    const columnCount = Math.max(1, Math.ceil(layer.members.length / desiredRows));
-    const rowsInFullColumn = Math.min(desiredRows, layer.members.length);
+    const layerWidth = layerWidths[layerIndex];
+    const xStart = (canvasWidth - layerWidth) / 2;
     layer.members.forEach((id, memberIndex) => {
-      const column = Math.floor(memberIndex / desiredRows);
-      const row = memberIndex % desiredRows;
-      const membersInColumn = Math.min(desiredRows, layer.members.length - column * desiredRows);
-      const columnHeight = membersInColumn * NODE_HEIGHT + Math.max(0, membersInColumn - 1) * ROW_GAP;
-      const yStart = (canvasHeight - columnHeight) / 2;
       positions[id] = {
-        x: layerStarts[layerIndex] + column * (NODE_WIDTH + GROUP_COLUMN_GAP),
-        y: yStart + row * (NODE_HEIGHT + ROW_GAP),
+        x: xStart + memberIndex * (NODE_WIDTH + NODE_GAP),
+        y: yStart + layerIndex * (NODE_HEIGHT + LAYER_GAP),
         width: NODE_WIDTH,
         height: NODE_HEIGHT,
         rank: layer.rank,
-        lastColumn: column === columnCount - 1,
-        rowsInFullColumn,
       };
     });
   });
   return { positions, width: canvasWidth, height: canvasHeight, layers };
 }
 
-function edgePath(from, to) {
-  if (!from || !to) return '';
-  const fromX = from.x + from.width;
-  const fromY = from.y + from.height / 2;
-  const toX = to.x;
-  const toY = to.y + to.height / 2;
-  const distance = Math.max(42, Math.abs(toX - fromX) * 0.45);
-  if (toX >= fromX) return `M ${fromX} ${fromY} C ${fromX + distance} ${fromY}, ${toX - distance} ${toY}, ${toX} ${toY}`;
-  const loopOffset = 34 + Math.min(80, Math.abs(toY - fromY) * 0.25);
-  return `M ${fromX} ${fromY} C ${fromX + loopOffset} ${fromY - loopOffset}, ${toX - loopOffset} ${toY - loopOffset}, ${toX} ${toY}`;
+function edgeGeometry(from, to) {
+  if (!from || !to) return { path: '', labelX: 0, labelY: 0 };
+  const fromCenterX = from.x + from.width / 2;
+  const toCenterX = to.x + to.width / 2;
+  const sameLayer = from.rank === to.rank;
+
+  if (sameLayer && from.x === to.x) {
+    const right = from.x + from.width;
+    const centerY = from.y + from.height / 2;
+    const top = from.y;
+    return {
+      path: `M ${right} ${centerY} C ${right + 44} ${centerY}, ${right + 44} ${top - 30}, ${fromCenterX} ${top}`,
+      labelX: right + 42,
+      labelY: top - 20,
+    };
+  }
+
+  if (sameLayer) {
+    const leftToRight = from.x < to.x;
+    const startX = leftToRight ? from.x + from.width : from.x;
+    const endX = leftToRight ? to.x : to.x + to.width;
+    const centerY = from.y + from.height / 2;
+    const span = Math.abs(endX - startX);
+    const arcOffset = 32 + Math.min(44, span * 0.12);
+    const arcY = centerY + (leftToRight ? arcOffset : -arcOffset);
+    const controlOffset = Math.max(22, Math.min(68, span * 0.3));
+    return {
+      path: `M ${startX} ${centerY} C ${startX + (leftToRight ? controlOffset : -controlOffset)} ${arcY}, ${endX + (leftToRight ? -controlOffset : controlOffset)} ${arcY}, ${endX} ${centerY}`,
+      labelX: (startX + endX) / 2,
+      labelY: arcY + (leftToRight ? 8 : -8),
+    };
+  }
+
+  const downward = to.y > from.y;
+  const fromY = downward ? from.y + from.height : from.y;
+  const toY = downward ? to.y : to.y + to.height;
+  const bend = Math.max(34, Math.abs(toY - fromY) * 0.5);
+  return {
+    path: `M ${fromCenterX} ${fromY} C ${fromCenterX} ${fromY + (downward ? bend : -bend)}, ${toCenterX} ${toY + (downward ? -bend : bend)}, ${toCenterX} ${toY}`,
+    labelX: (fromCenterX + toCenterX) / 2,
+    labelY: (fromY + toY) / 2,
+  };
 }
 
 function confidenceLabel(confidence, copy) {
@@ -1180,18 +1250,18 @@ export default function ArchitectureOverview({
               {filteredModules.length ? (
                 <svg width="100%" height="100%" role="group" aria-label={copy.graph}>
                   <defs>
-                    <marker id="architecture-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                      <path d="M 0 0 L 8 4 L 0 8 z" />
+                    <marker id="architecture-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" markerUnits="userSpaceOnUse" orient="auto">
+                      <path d="M 0.5 0.8 L 7 4 L 0.5 7.2 z" />
                     </marker>
-                    <marker id="architecture-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                      <path d="M 0 0 L 8 4 L 0 8 z" />
+                    <marker id="architecture-arrow-active" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5.5" markerHeight="5.5" markerUnits="userSpaceOnUse" orient="auto">
+                      <path d="M 0.5 0.8 L 7 4 L 0.5 7.2 z" />
                     </marker>
                   </defs>
                   <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
                     {layout.layers.map((layer) => {
                       const memberPositions = layer.members.map((id) => layout.positions[id]).filter(Boolean);
-                      const minX = Math.min(...memberPositions.map((position) => position.x));
-                      return <text key={`layer-${layer.rank}`} className="architecture-layer-label" x={minX} y={34}>L{layer.rank}</text>;
+                      const minY = Math.min(...memberPositions.map((position) => position.y));
+                      return <text key={`layer-${layer.rank}`} className="architecture-layer-label" x={22} y={minY + NODE_HEIGHT / 2 + 4}>L{layer.rank}</text>;
                     })}
                     <g className="architecture-edges">
                       {filteredEdges.map((edge) => {
@@ -1205,7 +1275,8 @@ export default function ArchitectureOverview({
                           && (traceMode === 'transitive' ? (edge.to === activeModuleId || upstreamIds.has(edge.to)) : edge.to === activeModuleId);
                         const active = edge.id === selectedEdgeId || tracedDownstream || tracedUpstream;
                         const dimmed = Boolean(activeModuleId || selectedEdgeId) && !active;
-                        const path = edgePath(fromPosition, toPosition);
+                        const geometry = edgeGeometry(fromPosition, toPosition);
+                        const path = geometry.path;
                         const fromName = moduleById.get(edge.from)?.name || edge.from;
                         const toName = moduleById.get(edge.to)?.name || edge.to;
                         return (
@@ -1227,7 +1298,7 @@ export default function ArchitectureOverview({
                               }}
                             />
                             {active && fromPosition && toPosition && (
-                              <g className="architecture-edge-count" transform={`translate(${(fromPosition.x + fromPosition.width + toPosition.x) / 2} ${(fromPosition.y + toPosition.y) / 2 + NODE_HEIGHT / 2})`}>
+                              <g className="architecture-edge-count" transform={`translate(${geometry.labelX} ${geometry.labelY})`}>
                                 <rect x="-13" y="-10" width="26" height="20" rx="10" />
                                 <text textAnchor="middle" dominantBaseline="central">{compactNumber(edge.weight)}</text>
                               </g>
