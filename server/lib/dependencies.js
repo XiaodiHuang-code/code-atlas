@@ -3,6 +3,7 @@ import { getCache, setCache } from './cache.js';
 import { buildDependencyGraph, isDependencySource } from './dependencyGraph.js';
 import { fetchArchiveFiles } from './githubArchive.js';
 import { generateCallTree } from '../../shared/analysis/symbolGraph.js';
+import { buildArchitectureIndex } from './architecture.js';
 
 const MANIFESTS = new Set(['go.mod', 'tsconfig.json', 'jsconfig.json', 'package.json', 'pyproject.toml', 'Cargo.toml']);
 const MAX_FILE_BYTES = 300 * 1024;
@@ -53,18 +54,43 @@ async function fetchBatch(entries, owner, repo, ref, concurrency = 16) {
   return results;
 }
 
-async function collectRepository(owner, repo, ref, maxFiles) {
+function normalizeModuleRoot(value) {
+  const root = String(value || '').replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
+  if (!root || root === '.') return '';
+  if (root.startsWith('/') || root.split('/').some((part) => part === '..')) throw new Error('模块路径不正确');
+  return root;
+}
+
+export function parseModuleScope(query = {}) {
+  const requested = Object.prototype.hasOwnProperty.call(query, 'moduleRoot')
+    && String(query.moduleRoot ?? '').trim() !== '';
+  return {
+    requested,
+    root: requested ? normalizeModuleRoot(query.moduleRoot) : '',
+  };
+}
+
+export function filterModuleSymbolFiles(codeFiles = [], architectureIndex = {}, moduleId = null) {
+  return codeFiles.filter((file) => isDependencySource(file.path)
+    && (!moduleId || architectureIndex.fileToModule?.[file.path] === moduleId));
+}
+
+async function collectRepository(owner, repo, ref, maxFiles, moduleScope = { requested: false, root: '' }) {
+  const { requested: moduleRequested, root: moduleRoot } = moduleScope;
   const treeResponse = await githubFetch(`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(ref)}?recursive=1`);
   if (!treeResponse.ok) throw new Error('无法读取仓库文件树');
   const tree = await treeResponse.json();
   const blobs = (tree.tree || []).filter((entry) => entry.type === 'blob');
   const sourceEntries = blobs.filter((entry) => isDependencySource(entry.path));
+  const scopedSourceEntries = moduleRoot
+    ? sourceEntries.filter((entry) => entry.path === moduleRoot || entry.path.startsWith(`${moduleRoot}/`))
+    : sourceEntries;
   const manifests = blobs.filter((entry) => isManifest(entry.path));
   const selected = [];
   let selectedSources = 0;
   let totalBytes = 0;
 
-  for (const entry of [...manifests, ...sourceEntries]) {
+  for (const entry of [...manifests, ...scopedSourceEntries]) {
     if (selected.some((item) => item.path === entry.path)) continue;
     const source = isDependencySource(entry.path);
     const size = entry.size || 0;
@@ -77,19 +103,23 @@ async function collectRepository(owner, repo, ref, maxFiles) {
   }
 
   let codeFiles;
-  let mode = 'archive';
-  try {
-    codeFiles = await fetchArchiveFiles({
-      owner,
-      repo,
-      ref,
-      filePaths: selected.map((entry) => entry.path),
-      maxFileBytes: MAX_FILE_BYTES,
-    });
-  } catch (error) {
-    console.warn(`[dependency-graph] archive fallback: ${error.message}`);
+  let mode = moduleRequested ? 'module+raw' : 'archive';
+  if (moduleRequested) {
     codeFiles = await fetchBatch(selected, owner, repo, ref);
-    mode = 'tree+raw';
+  } else {
+    try {
+      codeFiles = await fetchArchiveFiles({
+        owner,
+        repo,
+        ref,
+        filePaths: selected.map((entry) => entry.path),
+        maxFileBytes: MAX_FILE_BYTES,
+      });
+    } catch (error) {
+      console.warn(`[dependency-graph] archive fallback: ${error.message}`);
+      codeFiles = await fetchBatch(selected, owner, repo, ref);
+      mode = 'tree+raw';
+    }
   }
   const fetchedPaths = new Set(codeFiles.map((entry) => entry.path));
   const failedFiles = selected.filter((entry) => isDependencySource(entry.path) && !fetchedPaths.has(entry.path)).map((entry) => entry.path);
@@ -98,11 +128,13 @@ async function collectRepository(owner, repo, ref, maxFiles) {
     allFiles: blobs.map((entry) => entry.path),
     codeFiles,
     sourceCount: sourceEntries.length,
-    skippedLarge: sourceEntries.filter((entry) => (entry.size || 0) > MAX_FILE_BYTES).length,
+    scopedSourceCount: scopedSourceEntries.length,
+    skippedLarge: scopedSourceEntries.filter((entry) => (entry.size || 0) > MAX_FILE_BYTES).length,
     failedFetches: failedFiles.length,
     failedFiles,
-    truncated: Boolean(tree.truncated) || analyzedSources < sourceEntries.length,
+    truncated: Boolean(tree.truncated) || analyzedSources < scopedSourceEntries.length,
     mode,
+    treeSha: tree.sha || null,
   };
 }
 
@@ -116,22 +148,48 @@ export async function handleDependencyGraph(req, res) {
     if (!repoResponse.ok) return res.status(repoResponse.status).json({ error: '无法读取仓库信息' });
     const repoInfo = await repoResponse.json();
     const ref = branch || repoInfo.default_branch || 'main';
-    const cacheKey = `${ref}:v12-lua-symbol-graph`;
+    const moduleScope = parseModuleScope(req.query);
+    const analysisPreference = req.query.analysisMode === 'standard' || req.query.analysisMode === 'architecture'
+      ? req.query.analysisMode
+      : 'auto';
+    const scopeKey = moduleScope.requested ? `module:${moduleScope.root || '.'}` : 'project';
+    const cacheKey = `${ref}:${repoInfo.pushed_at || 'unknown'}:${scopeKey}:${analysisPreference}:v14-architecture-index`;
     const cached = getCache('dependency_graph', repoFullName, cacheKey);
     if (cached) return res.json({ ...cached, cached: true });
 
     const configuredLimit = Number.parseInt(process.env.DEPENDENCY_MAX_FILES || '', 10);
     const maxFiles = Number.isFinite(configuredLimit) && configuredLimit > 0 ? configuredLimit : 1500;
-    const collected = await collectRepository(owner, repo, ref, maxFiles);
+    const collected = await collectRepository(owner, repo, ref, maxFiles, moduleScope);
     const graph = buildDependencyGraph(collected.allFiles, collected.codeFiles, { truncated: collected.truncated });
-    const callTreeData = generateCallTree(collected.codeFiles.filter((file) => isDependencySource(file.path)));
+    const architectureIndex = buildArchitectureIndex(collected.allFiles, collected.codeFiles, graph, {
+      truncated: collected.truncated,
+      sourceRevision: collected.treeSha,
+    });
+    const requestedModuleId = moduleScope.requested ? `module:${moduleScope.root || '.'}` : null;
+    const requestedModule = requestedModuleId
+      ? architectureIndex.modules.find((module) => module.id === requestedModuleId)
+      : null;
+    if (moduleScope.requested && !requestedModule) throw new Error('请求的模块不存在');
+    const architectureMode = analysisPreference === 'architecture'
+      || (analysisPreference !== 'standard' && architectureIndex.profile.recommendedMode === 'architecture');
+    const symbolFiles = filterModuleSymbolFiles(collected.codeFiles, architectureIndex, requestedModuleId);
+    const callTreeData = moduleScope.requested || !architectureMode
+      ? generateCallTree(symbolFiles)
+      : null;
     const result = {
       ...graph,
       callTreeData,
+      architectureIndex,
       branch: ref,
+      sourceRevision: collected.treeSha,
+      analysisMode: architectureMode ? 'architecture' : 'standard',
+      analysisPreference,
+      scope: moduleScope.requested
+        ? { type: 'module', id: requestedModuleId, root: moduleScope.root || '.' }
+        : { type: 'project' },
       coverage: {
-        analyzed: graph.stats.analyzedFileCount,
-        total: graph.stats.fileCount,
+        analyzed: requestedModule?.stats.analyzedSourceFileCount ?? graph.stats.analyzedFileCount,
+        total: requestedModule?.stats.sourceFileCount ?? graph.stats.fileCount,
         maxFiles,
         skippedLarge: collected.skippedLarge,
         failedFetches: collected.failedFetches,

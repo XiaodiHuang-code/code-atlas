@@ -4,11 +4,12 @@ import { selectCoreFiles } from './coreFiles.js';
 import { generateCallTree } from '../../shared/analysis/symbolGraph.js';
 import { getAIConfig } from './config.js';
 import { selectCoreFilesWithAI } from './aiCoreFiles.js';
+import { buildArchitectureIndex } from './architecture.js';
 
-const MAX_FILES = 3000;
+const MAX_FILES = 20000;
 const MAX_TEXT_FILES = 2000;
 const MAX_FILE_BYTES = 400 * 1024;
-const MAX_TOTAL_BYTES = 6 * 1024 * 1024;
+const MAX_TOTAL_BYTES = 12 * 1024 * 1024;
 const IGNORED_SEGMENTS = new Set([
   '.git', 'node_modules', 'vendor', 'vendors', 'dist', 'build', 'coverage', '.next',
   '.nuxt', '.venv', 'venv', '__pycache__', 'target', 'out', '.idea', '.vscode',
@@ -90,7 +91,15 @@ export function analyzeLocalProject(payload = {}) {
     .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))[0];
   const truncated = analyzedSources.length < sourceFiles.length;
   const dependencyGraph = buildDependencyGraph(allFiles, textFiles, { truncated });
-  const callTreeData = generateCallTree(analyzedSources);
+  const architectureIndex = buildArchitectureIndex(allFiles, textFiles, dependencyGraph, {
+    truncated,
+    sourceRevision: payload.fingerprint || null,
+  });
+  const analysisMode = payload.analysisMode === 'architecture'
+    || (payload.analysisMode !== 'standard' && architectureIndex.profile.recommendedMode === 'architecture')
+    ? 'architecture'
+    : 'standard';
+  const callTreeData = analysisMode === 'architecture' ? null : generateCallTree(analyzedSources);
 
   dependencyGraph.coverage = {
     analyzed: dependencyGraph.stats.analyzedFileCount,
@@ -99,7 +108,7 @@ export function analyzeLocalProject(payload = {}) {
     skippedLarge: Math.max(0, sourceFiles.length - analyzedSources.length),
     failedFetches: 0,
     failedFiles: sourceFiles.filter((filePath) => !analyzedSet.has(filePath)).slice(0, 100),
-    mode: 'local-upload',
+    mode: analysisMode === 'architecture' ? 'local-architecture-sample' : 'local-upload',
   };
 
   return {
@@ -112,12 +121,48 @@ export function analyzeLocalProject(payload = {}) {
     callTreeData,
     readme: readmePath ? contentByPath.get(readmePath) : '',
     dependencyGraph,
+    architectureIndex,
+    analysisMode,
+    analysisPreference: payload.analysisPreference || payload.analysisMode || 'auto',
+    localFingerprint: typeof payload.fingerprint === 'string' ? payload.fingerprint : null,
+    projectProfile: payload.projectProfile || architectureIndex.profile,
     selectionMethod: 'heuristic',
+  };
+}
+
+export function analyzeLocalModule(payload = {}) {
+  const scope = new Set((payload.scopeFiles || []).map((filePath) => normalizePath(filePath)).filter(Boolean));
+  const textFiles = scope.size
+    ? (payload.textFiles || []).filter((file) => {
+      try { return scope.has(normalizePath(file?.path)); } catch { return false; }
+    })
+    : (payload.textFiles || []);
+  const result = analyzeLocalProject({
+    ...payload,
+    textFiles,
+    analysisMode: 'standard',
+    analysisPreference: 'standard',
+  });
+  return {
+    ...result.dependencyGraph,
+    callTreeData: result.callTreeData,
+    scope: {
+      type: 'module',
+      moduleId: payload.moduleId || null,
+      files: [...scope],
+    },
+    coverage: {
+      ...result.dependencyGraph.coverage,
+      mode: 'local-module',
+      analyzed: textFiles.filter((file) => isDependencySource(file.path)).length,
+      total: scope.size || result.dependencyGraph.stats.fileCount,
+    },
   };
 }
 
 export async function analyzeLocalProjectWithAI(payload = {}) {
   const result = analyzeLocalProject(payload);
+  if (result.analysisMode === 'architecture') return result;
   if (!getAIConfig().aiCoreSelection) return result;
 
   try {

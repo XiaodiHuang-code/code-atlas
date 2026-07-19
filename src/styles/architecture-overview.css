@@ -1,0 +1,1126 @@
+.architecture-overview-overlay {
+  position: fixed;
+  z-index: 1300;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: color-mix(in srgb, #050605 78%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.architecture-overview {
+  --architecture-accent: var(--local-accent, #77c99a);
+  --architecture-accent-soft: color-mix(in srgb, var(--architecture-accent) 11%, transparent);
+  --architecture-accent-border: color-mix(in srgb, var(--architecture-accent) 34%, var(--local-border));
+  width: min(1480px, 100%);
+  height: min(920px, calc(100vh - 36px));
+  min-height: 620px;
+  display: grid;
+  grid-template-rows: 68px auto 52px minmax(0, 1fr);
+  overflow: hidden;
+  color: var(--local-text);
+  border: 1px solid color-mix(in srgb, var(--local-border) 82%, var(--architecture-accent));
+  border-radius: 18px;
+  background: var(--local-panel);
+  box-shadow: 0 34px 110px rgba(0, 0, 0, 0.5);
+}
+
+.architecture-overview button,
+.architecture-overview input,
+.architecture-overview select {
+  font: inherit;
+}
+
+.architecture-overview button {
+  cursor: pointer;
+}
+
+.architecture-overview button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.architecture-overview-header {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto minmax(220px, 1fr);
+  align-items: center;
+  gap: 18px;
+  padding: 0 18px 0 20px;
+  border-bottom: 1px solid var(--local-border);
+  background: color-mix(in srgb, var(--local-panel) 94%, transparent);
+}
+
+.architecture-overview-brand {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.architecture-overview-brand-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  display: grid;
+  place-items: center;
+  color: var(--architecture-accent);
+  border: 1px solid var(--architecture-accent-border);
+  border-radius: 9px;
+  background: var(--architecture-accent-soft);
+}
+
+.architecture-overview-brand > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.architecture-overview-brand span:not(.architecture-overview-brand-icon) {
+  color: var(--local-muted);
+  font-size: 0.58rem;
+  font-weight: 720;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.architecture-overview-brand h1 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--local-text);
+  font-size: 0.84rem;
+  font-weight: 670;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-profile-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.architecture-profile-metric {
+  min-width: 74px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--local-border) 88%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--local-panel-2) 76%, transparent);
+}
+
+.architecture-profile-metric > svg {
+  flex: 0 0 auto;
+  color: var(--architecture-accent);
+}
+
+.architecture-profile-metric > span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.architecture-profile-metric strong {
+  color: var(--local-text);
+  font-size: 0.69rem;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.architecture-profile-metric small {
+  color: var(--local-muted);
+  font-size: 0.49rem;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.architecture-icon-button,
+.architecture-canvas-controls button {
+  width: 31px;
+  height: 31px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--local-muted);
+  border: 1px solid var(--local-border);
+  border-radius: 7px;
+  background: var(--local-panel-2);
+}
+
+.architecture-icon-button:hover,
+.architecture-canvas-controls button:hover {
+  color: var(--local-text);
+  border-color: color-mix(in srgb, var(--local-muted) 58%, var(--local-border));
+}
+
+.architecture-close {
+  justify-self: end;
+}
+
+.architecture-overview-context {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 18px 7px 20px;
+  border-bottom: 1px solid var(--local-border);
+  background: color-mix(in srgb, var(--local-panel) 82%, var(--local-bg));
+}
+
+.architecture-breadcrumb {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--local-muted);
+  font-size: 0.62rem;
+}
+
+.architecture-breadcrumb > span,
+.architecture-breadcrumb > strong {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-breadcrumb > strong {
+  color: color-mix(in srgb, var(--local-text) 88%, var(--local-muted));
+  font-weight: 620;
+}
+
+.architecture-coverage-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: #c8aa76;
+  font-size: 0.58rem;
+}
+
+.architecture-toolbar {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--local-border);
+  background: var(--local-panel-2);
+}
+
+.architecture-search {
+  width: min(380px, 36vw);
+  min-width: 180px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 9px;
+  color: var(--local-muted);
+  border: 1px solid var(--local-border);
+  border-radius: 8px;
+  background: var(--local-panel);
+}
+
+.architecture-search:focus-within {
+  border-color: var(--architecture-accent-border);
+  box-shadow: 0 0 0 2px var(--architecture-accent-soft);
+}
+
+.architecture-search input {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  color: var(--local-text);
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 0.67rem;
+}
+
+.architecture-search input::placeholder {
+  color: color-mix(in srgb, var(--local-muted) 72%, transparent);
+}
+
+.architecture-search > button {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--local-muted);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+}
+
+.architecture-search > button:hover {
+  color: var(--local-text);
+  background: var(--local-panel-2);
+}
+
+.architecture-select-wrap select {
+  height: 34px;
+  min-width: 118px;
+  padding: 0 28px 0 10px;
+  color: color-mix(in srgb, var(--local-text) 84%, var(--local-muted));
+  border: 1px solid var(--local-border);
+  border-radius: 8px;
+  outline: 0;
+  background-color: var(--local-panel);
+  font-size: 0.63rem;
+  cursor: pointer;
+}
+
+.architecture-select-wrap select:focus-visible {
+  border-color: var(--architecture-accent-border);
+}
+
+.architecture-toolbar-count {
+  margin-left: auto;
+  color: var(--local-muted);
+  font-size: 0.58rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.architecture-workspace {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 218px minmax(0, 1fr) 330px;
+  overflow: hidden;
+}
+
+.architecture-module-index,
+.architecture-detail-panel {
+  min-width: 0;
+  min-height: 0;
+  background: color-mix(in srgb, var(--local-panel) 95%, var(--local-bg));
+}
+
+.architecture-module-index {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr);
+  border-right: 1px solid var(--local-border);
+}
+
+.architecture-module-index > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 12px 0 14px;
+  color: var(--local-muted);
+  border-bottom: 1px solid var(--local-border);
+}
+
+.architecture-module-index > header > div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.architecture-module-index > header span {
+  color: color-mix(in srgb, var(--local-text) 85%, var(--local-muted));
+  font-size: 0.62rem;
+  font-weight: 650;
+}
+
+.architecture-module-index > header small {
+  min-width: 20px;
+  padding: 2px 5px;
+  color: var(--local-muted);
+  border-radius: 9px;
+  background: var(--local-panel-2);
+  font-size: 0.5rem;
+  text-align: center;
+}
+
+.architecture-module-list {
+  min-height: 0;
+  padding: 6px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--local-border) transparent;
+}
+
+.architecture-module-list > button {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 5px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 7px;
+  color: var(--local-text);
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+}
+
+.architecture-module-list > button:hover {
+  border-color: var(--local-border);
+  background: var(--local-panel-2);
+}
+
+.architecture-module-list > button.active {
+  border-color: var(--architecture-accent-border);
+  background: var(--architecture-accent-soft);
+}
+
+.architecture-module-list > button > i {
+  width: 5px;
+  height: 24px;
+  border-radius: 3px;
+  background: var(--module-color);
+  opacity: 0.88;
+}
+
+.architecture-module-list > button > span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.architecture-module-list > button strong,
+.architecture-module-list > button small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-module-list > button strong {
+  font-size: 0.63rem;
+  font-weight: 610;
+}
+
+.architecture-module-list > button small {
+  color: var(--local-muted);
+  font-size: 0.49rem;
+}
+
+.architecture-module-list > button em {
+  min-width: 19px;
+  padding: 2px 4px;
+  color: var(--local-muted);
+  border-radius: 8px;
+  background: var(--local-panel-2);
+  font-size: 0.48rem;
+  font-style: normal;
+  text-align: center;
+}
+
+.architecture-index-empty {
+  display: grid;
+  place-items: center;
+  gap: 7px;
+  padding: 36px 12px;
+  color: var(--local-muted);
+  font-size: 0.58rem;
+  text-align: center;
+}
+
+.architecture-graph-region {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--local-bg);
+}
+
+.architecture-graph-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--local-border);
+  background: color-mix(in srgb, var(--local-panel) 90%, transparent);
+}
+
+.architecture-graph-header > div:first-child {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+}
+
+.architecture-graph-header strong {
+  color: color-mix(in srgb, var(--local-text) 90%, var(--local-muted));
+  font-size: 0.62rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.architecture-graph-header span {
+  overflow: hidden;
+  color: var(--local-muted);
+  font-size: 0.51rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-canvas-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.architecture-canvas-controls button {
+  width: 27px;
+  height: 27px;
+  background: color-mix(in srgb, var(--local-panel-2) 88%, transparent);
+}
+
+.architecture-canvas-controls span {
+  width: 36px;
+  color: var(--local-muted);
+  font-size: 0.48rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.architecture-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  background-color: var(--local-bg);
+  background-image:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--architecture-accent) 4%, transparent), transparent 64%),
+    linear-gradient(color-mix(in srgb, var(--local-border) 35%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--local-border) 35%, transparent) 1px, transparent 1px);
+  background-size: 100% 100%, 28px 28px, 28px 28px;
+}
+
+.architecture-canvas.is-panning {
+  cursor: grabbing;
+}
+
+.architecture-canvas svg {
+  display: block;
+  overflow: visible;
+}
+
+.architecture-layer-label {
+  fill: color-mix(in srgb, var(--local-muted) 46%, transparent);
+  font: 700 10px ui-monospace, SFMono-Regular, Menlo, monospace;
+  letter-spacing: 0.1em;
+  pointer-events: none;
+}
+
+.architecture-edge-line {
+  fill: none;
+  stroke: color-mix(in srgb, var(--local-muted) 36%, transparent);
+  stroke-width: 1.35;
+  vector-effect: non-scaling-stroke;
+  transition: opacity 0.15s ease, stroke 0.15s ease, stroke-width 0.15s ease;
+}
+
+#architecture-arrow path {
+  fill: color-mix(in srgb, var(--local-muted) 48%, transparent);
+}
+
+#architecture-arrow-active path {
+  fill: var(--architecture-accent);
+}
+
+.architecture-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 15;
+  cursor: pointer;
+  pointer-events: stroke;
+}
+
+.architecture-edge.active .architecture-edge-line {
+  stroke: var(--architecture-accent);
+  stroke-width: 2.2;
+}
+
+.architecture-edge.dimmed .architecture-edge-line {
+  opacity: 0.13;
+}
+
+.architecture-edge-hit:focus-visible {
+  stroke: color-mix(in srgb, var(--architecture-accent) 16%, transparent);
+  outline: none;
+}
+
+.architecture-edge-count rect {
+  fill: var(--local-panel);
+  stroke: var(--architecture-accent-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.architecture-edge-count text {
+  fill: var(--architecture-accent);
+  font: 650 9px ui-monospace, SFMono-Regular, Menlo, monospace;
+  pointer-events: none;
+}
+
+.architecture-node {
+  cursor: pointer;
+  outline: none;
+  transition: opacity 0.15s ease;
+}
+
+.architecture-node-surface {
+  fill: color-mix(in srgb, var(--local-panel) 96%, transparent);
+  stroke: var(--local-border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+  transition: fill 0.15s ease, stroke 0.15s ease, stroke-width 0.15s ease;
+}
+
+.architecture-node:hover .architecture-node-surface,
+.architecture-node:focus-visible .architecture-node-surface {
+  fill: color-mix(in srgb, var(--local-panel-2) 92%, var(--module-color));
+  stroke: color-mix(in srgb, var(--module-color) 62%, var(--local-border));
+}
+
+.architecture-node.selected .architecture-node-surface,
+.architecture-node.related .architecture-node-surface {
+  fill: color-mix(in srgb, var(--local-panel) 88%, var(--module-color));
+  stroke: var(--module-color);
+  stroke-width: 1.7;
+}
+
+.architecture-node.dimmed {
+  opacity: 0.32;
+}
+
+.architecture-node-accent,
+.architecture-node-kind {
+  fill: var(--module-color);
+}
+
+.architecture-node-name {
+  fill: var(--local-text);
+  font: 620 11px Inter, ui-sans-serif, sans-serif;
+  pointer-events: none;
+}
+
+.architecture-node-meta {
+  fill: var(--local-muted);
+  font: 9px ui-monospace, SFMono-Regular, Menlo, monospace;
+  pointer-events: none;
+}
+
+.architecture-node-inferred {
+  fill: #c3a26b;
+  font: 9px Inter, ui-sans-serif, sans-serif;
+  pointer-events: none;
+}
+
+.architecture-graph-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--local-muted);
+  text-align: center;
+}
+
+.architecture-graph-empty strong {
+  color: color-mix(in srgb, var(--local-text) 82%, var(--local-muted));
+  font-size: 0.72rem;
+}
+
+.architecture-graph-empty p {
+  max-width: 300px;
+  margin: 0;
+  font-size: 0.6rem;
+  line-height: 1.55;
+}
+
+.architecture-detail-panel {
+  position: relative;
+  padding: 17px;
+  overflow-y: auto;
+  border-left: 1px solid var(--local-border);
+  scrollbar-width: thin;
+  scrollbar-color: var(--local-border) transparent;
+}
+
+.architecture-detail-header {
+  padding-bottom: 15px;
+  border-bottom: 1px solid var(--local-border);
+}
+
+.architecture-detail-header > span {
+  color: var(--architecture-accent);
+  font-size: 0.54rem;
+  font-weight: 720;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.architecture-detail-header h2 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 7px 0 0;
+  color: var(--local-text);
+  font-size: 0.9rem;
+  font-weight: 660;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.architecture-detail-header h2 svg {
+  flex: 0 0 auto;
+  color: var(--architecture-accent);
+}
+
+.architecture-detail-header > p {
+  margin: 6px 0 0;
+  color: var(--local-muted);
+  font-size: 0.56rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.architecture-kind-badge {
+  width: max-content;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  color: var(--module-color);
+  border: 1px solid color-mix(in srgb, var(--module-color) 38%, var(--local-border));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--module-color) 10%, transparent);
+  font-size: 0.52rem;
+  font-weight: 640;
+}
+
+.architecture-edge-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 11px;
+  color: var(--architecture-accent);
+  border: 1px solid var(--architecture-accent-border);
+  border-radius: 9px;
+  background: var(--architecture-accent-soft);
+}
+
+.architecture-edge-summary > span {
+  display: grid;
+  gap: 2px;
+}
+
+.architecture-edge-summary strong {
+  color: var(--local-text);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.architecture-edge-summary small {
+  color: var(--local-muted);
+  font-size: 0.52rem;
+}
+
+.architecture-module-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 13px;
+  overflow: hidden;
+  border: 1px solid var(--local-border);
+  border-radius: 9px;
+  background: var(--local-panel-2);
+}
+
+.architecture-module-facts > span {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+  padding: 9px 5px;
+  text-align: center;
+}
+
+.architecture-module-facts > span + span {
+  border-left: 1px solid var(--local-border);
+}
+
+.architecture-module-facts strong {
+  color: var(--local-text);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.architecture-module-facts small {
+  overflow: hidden;
+  color: var(--local-muted);
+  font-size: 0.45rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-detail-section {
+  margin-top: 17px;
+}
+
+.architecture-detail-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: color-mix(in srgb, var(--local-text) 68%, var(--local-muted));
+  font-size: 0.57rem;
+  font-weight: 650;
+}
+
+.architecture-detail-section h3 svg {
+  color: var(--architecture-accent);
+}
+
+.architecture-responsibility > p {
+  margin: 0;
+  color: color-mix(in srgb, var(--local-text) 76%, var(--local-muted));
+  font-size: 0.62rem;
+  line-height: 1.68;
+}
+
+.architecture-confidence {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 15px;
+  padding: 8px 10px;
+  border: 1px solid var(--local-border);
+  border-radius: 7px;
+  background: var(--local-panel-2);
+}
+
+.architecture-confidence span {
+  color: var(--local-muted);
+  font-size: 0.54rem;
+}
+
+.architecture-confidence strong {
+  font-size: 0.53rem;
+  font-weight: 650;
+}
+
+.architecture-confidence strong.high { color: #82be98; }
+.architecture-confidence strong.medium { color: #c0a468; }
+.architecture-confidence strong.low { color: #ca8582; }
+
+.architecture-detail-list {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.architecture-detail-list li {
+  position: relative;
+  padding: 6px 8px 6px 16px;
+  color: color-mix(in srgb, var(--local-text) 74%, var(--local-muted));
+  border: 1px solid color-mix(in srgb, var(--local-border) 78%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--local-panel-2) 72%, transparent);
+  font-size: 0.55rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.architecture-detail-list li::before {
+  content: '';
+  position: absolute;
+  top: 11px;
+  left: 8px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--architecture-accent);
+}
+
+.architecture-detail-list.monospace li {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.5rem;
+}
+
+.architecture-detail-empty {
+  margin: 0;
+  color: color-mix(in srgb, var(--local-muted) 76%, transparent);
+  font-size: 0.54rem;
+  line-height: 1.5;
+}
+
+.architecture-relations {
+  display: grid;
+  gap: 5px;
+}
+
+.architecture-relations h3 {
+  margin-bottom: 3px;
+}
+
+.architecture-relations > button {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 8px;
+  color: color-mix(in srgb, var(--local-text) 82%, var(--local-muted));
+  text-align: left;
+  border: 1px solid var(--local-border);
+  border-radius: 6px;
+  background: var(--local-panel-2);
+}
+
+.architecture-relations > button:hover {
+  border-color: var(--architecture-accent-border);
+  background: var(--architecture-accent-soft);
+}
+
+.architecture-relations > button span {
+  overflow: hidden;
+  font-size: 0.55rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-relations > button em {
+  min-width: 20px;
+  padding: 2px 5px;
+  color: var(--local-muted);
+  border-radius: 7px;
+  background: var(--local-panel);
+  font-size: 0.48rem;
+  font-style: normal;
+  text-align: center;
+}
+
+.architecture-relations > button svg {
+  color: var(--local-muted);
+}
+
+.architecture-edge-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  margin-top: 18px;
+}
+
+.architecture-edge-actions > button {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px;
+  color: var(--local-text);
+  text-align: left;
+  border: 1px solid var(--local-border);
+  border-radius: 8px;
+  background: var(--local-panel-2);
+}
+
+.architecture-edge-actions > button:hover {
+  border-color: var(--architecture-accent-border);
+  background: var(--architecture-accent-soft);
+}
+
+.architecture-edge-actions > button svg {
+  flex: 0 0 auto;
+  color: var(--architecture-accent);
+}
+
+.architecture-edge-actions > button span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow: hidden;
+  font-size: 0.54rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-edge-actions > button small {
+  color: var(--local-muted);
+  font-size: 0.44rem;
+}
+
+.architecture-open-module {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
+  width: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 10px 11px;
+  color: #102017;
+  border: 1px solid var(--architecture-accent);
+  border-radius: 9px;
+  background: var(--architecture-accent);
+  box-shadow: 0 -10px 24px color-mix(in srgb, var(--local-panel) 86%, transparent) !important;
+}
+
+.architecture-open-module:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.architecture-open-module > span {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  text-align: left;
+}
+
+.architecture-open-module strong {
+  font-size: 0.61rem;
+  font-weight: 700;
+}
+
+.architecture-open-module small {
+  overflow: hidden;
+  color: color-mix(in srgb, #102017 72%, transparent);
+  font-size: 0.48rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.architecture-detail-placeholder {
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 9px;
+  padding: 24px;
+  color: var(--local-muted);
+  text-align: center;
+}
+
+.architecture-detail-placeholder p {
+  max-width: 220px;
+  margin: 0;
+  font-size: 0.58rem;
+  line-height: 1.55;
+}
+
+.architecture-visually-hidden {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  overflow: hidden !important;
+  clip: rect(0, 0, 0, 0) !important;
+  white-space: nowrap !important;
+  border: 0 !important;
+}
+
+html[data-theme="light"] .architecture-overview-overlay {
+  background: rgba(221, 223, 217, 0.78);
+}
+
+html[data-theme="light"] .architecture-overview {
+  box-shadow: 0 30px 90px rgba(52, 58, 50, 0.2);
+}
+
+html[data-theme="light"] .architecture-canvas {
+  background-color: #f7f7f3;
+}
+
+html[data-theme="light"] .architecture-node-surface {
+  fill: #fff;
+}
+
+html[data-theme="light"] .architecture-node:hover .architecture-node-surface,
+html[data-theme="light"] .architecture-node:focus-visible .architecture-node-surface {
+  fill: color-mix(in srgb, #fff 90%, var(--module-color));
+}
+
+html[data-theme="light"] .architecture-node.selected .architecture-node-surface,
+html[data-theme="light"] .architecture-node.related .architecture-node-surface {
+  fill: color-mix(in srgb, #fff 84%, var(--module-color));
+}
+
+html[data-theme="light"] .architecture-open-module {
+  color: #fff;
+}
+
+html[data-theme="light"] .architecture-open-module small {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+@media (max-width: 1220px) {
+  .architecture-workspace { grid-template-columns: 190px minmax(0, 1fr) 300px; }
+  .architecture-profile-metric { min-width: 66px; padding-inline: 7px; }
+  .architecture-profile-metric:nth-last-child(n + 5) { display: none; }
+}
+
+@media (max-width: 980px) {
+  .architecture-overview { grid-template-rows: 64px auto 52px minmax(0, 1fr); }
+  .architecture-overview-header { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .architecture-profile-metric:nth-child(n + 3) { display: none; }
+  .architecture-workspace { grid-template-columns: minmax(0, 1fr) 290px; }
+  .architecture-module-index { display: none; }
+  .architecture-search { width: min(420px, 48vw); }
+}
+
+@media (max-width: 720px) {
+  .architecture-overview-overlay { padding: 0; }
+  .architecture-overview {
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    grid-template-rows: 58px auto auto minmax(0, 1fr);
+    border: 0;
+    border-radius: 0;
+  }
+  .architecture-overview-header { grid-template-columns: minmax(0, 1fr) auto; padding-inline: 12px; }
+  .architecture-profile-metrics { display: none; }
+  .architecture-overview-context { align-items: flex-start; flex-direction: column; gap: 5px; padding-inline: 12px; }
+  .architecture-toolbar { flex-wrap: wrap; padding: 7px 9px; }
+  .architecture-search { order: -1; width: 100%; }
+  .architecture-select-wrap { flex: 1; }
+  .architecture-select-wrap select { width: 100%; min-width: 0; }
+  .architecture-toolbar-count { margin-left: 0; }
+  .architecture-workspace { display: block; overflow-y: auto; }
+  .architecture-graph-region { height: min(58vh, 520px); }
+  .architecture-detail-panel { min-height: 420px; border-top: 1px solid var(--local-border); border-left: 0; }
+  .architecture-graph-header > div:first-child span { display: none; }
+}
+
+@media (max-height: 680px) and (min-width: 721px) {
+  .architecture-overview-overlay { padding: 8px; }
+  .architecture-overview { height: calc(100vh - 16px); min-height: 0; border-radius: 12px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .architecture-edge-line,
+  .architecture-node,
+  .architecture-node-surface {
+    transition: none;
+  }
+}

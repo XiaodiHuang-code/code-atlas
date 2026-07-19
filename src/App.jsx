@@ -1,5 +1,5 @@
 import React from 'react';
-import { Star, AlertCircle, ArrowLeft, Compass, Settings, Network, Loader2, HardDrive, FolderOpen, GitBranch, Github, ScanSearch } from 'lucide-react';
+import { Star, AlertCircle, ArrowLeft, Boxes, Compass, Settings, Network, Loader2, HardDrive, FolderOpen, GitBranch, Github, ScanSearch } from 'lucide-react';
 import Sidebar from './components/Sidebar';
 import CodeEditor from './components/CodeEditor';
 import ChatSidebar from './components/ChatSidebar';
@@ -21,15 +21,20 @@ import LanguageSwitch from './components/LanguageSwitch';
 import ThemeToggle from './components/ThemeToggle';
 import GitHubImportPage from './components/GitHubImportPage';
 import CodeGuide from './components/CodeGuide';
+import ArchitectureOverview from './components/ArchitectureOverview';
 import { appendAnalysisHistory } from './lib/analysisHistory';
 import { showGitHubImport, showProjectLoading } from './lib/navigationState';
 import { getProjectSummaryMetrics } from './lib/projectSummary';
+import { effectiveProjectMode, projectArchitectureIndex } from './lib/architectureView';
 
 function App() {
   const { t } = useI18n();
   const s = useAppState();
   const a = useAppActions(s);
   const projectSummary = getProjectSummaryMetrics(s);
+  const architectureIndex = projectArchitectureIndex(s.repoData, s.fileOverviewData);
+  const projectMode = effectiveProjectMode(architectureIndex, s.selectedRepo?.analysisPreference);
+  const activeOverview = s.architectureModuleView?.data || s.fileOverviewData;
   const showAssistantSidebar = s.showChat || s.showReview;
   const batchReviewRunning = s.batchReviewProgress?.status === 'running';
   const reviewBusy = Boolean(s.reviewingFilePath || s.replyingReviewThreadId || batchReviewRunning);
@@ -86,7 +91,7 @@ function App() {
             selected={s.selectedSearchRepo}
             onSearch={a.handleSearch} onLoadTrending={() => a.loadTrending(false)} onRefreshTrending={() => a.loadTrending(true)} onSelect={s.setSelectedSearchRepo}
             onCancel={() => s.setSelectedSearchRepo(null)}
-            onConfirm={(repo) => { s.setSelectedSearchRepo(null); a.handleSelectRepo(repo); }}
+            onConfirm={(repo, analysisMode) => { s.setSelectedSearchRepo(null); a.handleSelectRepo(repo, analysisMode); }}
             onImportLocal={a.handleImportLocal}
           />}
         </>
@@ -110,16 +115,20 @@ function App() {
                 <span className="repo-stars-small"><Star size={14} /> {s.selectedRepo.stargazers_count.toLocaleString()}</span>
               )}
               {s.selectedRepo.isLocal && <span className="local-badge">{t('localProject')}</span>}
+              {projectMode === 'architecture' && <span className="local-badge architecture-badge">{t('architectureMode')}</span>}
             </h2>
             <div className="project-action-bar">
               <button
                 className="project-action-button dependency-graph-btn"
-                onClick={(event) => runProjectAction(event, () => s.setShowDependencyGraph(true))}
+                onClick={(event) => runProjectAction(event, () => {
+                  if (projectMode === 'architecture' && architectureIndex) s.setShowArchitectureOverview(true);
+                  else s.setShowDependencyGraph(true);
+                })}
                 disabled={!s.fileOverviewData || s.fileOverviewData.loading}
-                title={t('dependencyGraph')}
+                title={t(projectMode === 'architecture' ? 'architectureMapHint' : 'dependencyGraph')}
               >
-                {s.fileOverviewData?.loading ? <Loader2 size={16} className="spin" /> : <Network size={16} />}
-                {t('dependencyGraph')}
+                {s.fileOverviewData?.loading ? <Loader2 size={16} className="spin" /> : projectMode === 'architecture' ? <Boxes size={16} /> : <Network size={16} />}
+                {t(projectMode === 'architecture' ? 'architectureMap' : 'dependencyGraph')}
               </button>
               <button
                 className="project-action-button project-call-graph-btn"
@@ -263,39 +272,43 @@ function App() {
         </section>
       )}
 
-      {s.showDependencyGraph && s.fileOverviewData && (
+      {s.showDependencyGraph && activeOverview && (
         <FileOverviewGraph
-          files={s.fileOverviewData.files || s.fileOverviewData.allPyFiles}
-          coreFiles={s.fileOverviewData.coreFiles}
-          dependencies={s.fileOverviewData.dependencies}
-          descriptions={s.fileOverviewData.descriptions}
-          analysisHistories={s.fileOverviewData.fileAnalysisHistories}
-          aiDescriptionStatus={s.fileOverviewData.aiDescriptionStatus}
-          aiDescriptionError={s.fileOverviewData.aiDescriptionError}
-          aiDescriptionModel={s.fileOverviewData.aiDescriptionModel}
-          aiDescriptionProvider={s.fileOverviewData.aiDescriptionProvider}
-          aiDescriptionGeneratedAt={s.fileOverviewData.aiDescriptionGeneratedAt}
-          loading={s.fileOverviewData.loading}
-          cycles={s.fileOverviewData.cycles}
-          externalDependencies={s.fileOverviewData.externalDependencies}
-          unresolvedImports={s.fileOverviewData.unresolvedImports}
-          fileInfos={s.fileOverviewData.fileInfos}
-          stats={s.fileOverviewData.stats}
-          coverage={s.fileOverviewData.coverage}
+          files={activeOverview.files || activeOverview.allPyFiles}
+          coreFiles={activeOverview.coreFiles}
+          dependencies={activeOverview.dependencies}
+          descriptions={activeOverview.descriptions}
+          analysisHistories={activeOverview.fileAnalysisHistories}
+          aiDescriptionStatus={activeOverview.aiDescriptionStatus}
+          aiDescriptionError={activeOverview.aiDescriptionError || s.architectureModuleView?.error}
+          aiDescriptionModel={activeOverview.aiDescriptionModel}
+          aiDescriptionProvider={activeOverview.aiDescriptionProvider}
+          aiDescriptionGeneratedAt={activeOverview.aiDescriptionGeneratedAt}
+          loading={activeOverview.loading || Boolean(s.architectureModuleLoading)}
+          cycles={activeOverview.cycles}
+          externalDependencies={activeOverview.externalDependencies}
+          unresolvedImports={activeOverview.unresolvedImports}
+          fileInfos={activeOverview.fileInfos}
+          stats={activeOverview.stats}
+          coverage={activeOverview.coverage}
           repoName={s.selectedRepo?.full_name || s.selectedRepo?.name || ''}
           projectKey={s.projectCacheKey}
+          scopeName={s.architectureModuleView?.module?.name}
+          scopeId={s.architectureModuleView?.module?.id || 'project'}
+          analysisError={s.architectureModuleView?.error}
           fileContents={s.fileContents}
           codeFiles={s.codeFiles}
-          onSaveFileAnalysis={(filePath, record) => s.setFileOverviewData((current) => ({
-            ...current,
-            fileAnalysisHistories: {
-              ...(current?.fileAnalysisHistories || {}),
-              [filePath]: appendAnalysisHistory(current?.fileAnalysisHistories?.[filePath], record),
-            },
-          }))}
+          onSaveFileAnalysis={a.saveFileOverviewAnalysis}
           fullscreen
-          onClose={() => s.setShowDependencyGraph(false)}
-          onFileClick={(file) => { s.setShowDependencyGraph(false); a.handleFileClick(file); }}
+          onClose={() => {
+            if (s.architectureModuleView) a.closeArchitectureModuleView();
+            else s.setShowDependencyGraph(false);
+          }}
+          onFileClick={(file) => {
+            if (s.architectureModuleView) a.closeArchitectureModuleView();
+            else s.setShowDependencyGraph(false);
+            a.handleFileClick(file);
+          }}
         />
       )}
 
@@ -336,6 +349,15 @@ function App() {
           readme={s.repoData?.readme || ''}
           onClose={() => s.setShowCodeGuide(false)}
           onFileClick={a.handleFileClick}
+        />
+      )}
+
+      {s.showArchitectureOverview && architectureIndex && (
+        <ArchitectureOverview
+          architectureIndex={architectureIndex}
+          repoName={s.selectedRepo?.full_name || s.repoData?.repoName || ''}
+          onClose={() => s.setShowArchitectureOverview(false)}
+          onModuleOpen={a.openArchitectureModule}
         />
       )}
 

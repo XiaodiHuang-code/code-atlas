@@ -1,11 +1,13 @@
 import { useEffect, useCallback, useRef } from 'react';
 import {
   searchGitHubProjects, getTrendingGitHubProjects, getFileContent, explainFile, chatAboutCode,
-  parsePythonDependencies, getDependencyGraph, getFileOverviewDescriptions, analyzeLocalProject,
+  parsePythonDependencies, getDependencyGraph, getFileOverviewDescriptions, analyzeLocalProject, analyzeLocalModule,
   reviewCode, replyToReview,
 } from '../api';
 import { generateCallTree, isSymbolSource } from '../../shared/analysis/symbolGraph.js';
 import { prepareLocalDirectory, prepareLocalZip } from '../lib/localProject';
+import { readPreparedLocalFile, readPreparedLocalFiles } from '../lib/localProjectSourceRegistry';
+import { effectiveProjectMode, projectArchitectureIndex, scopeDependencyGraph } from '../lib/architectureView';
 import { getProjectCache, localProjectCacheKey, projectCacheKeyForRepo, saveProjectCache } from '../lib/projectCache';
 import { createProjectLoader } from './useProjectLoader';
 import { useI18n } from '../i18n';
@@ -14,6 +16,7 @@ import {
   migrateLegacyAnalysisCache,
   storeAnalysisForLanguage,
 } from '../lib/fileAnalysisCache';
+import { appendAnalysisHistory } from '../lib/analysisHistory';
 import {
   appendReviewMessage,
   createManualReviewThread,
@@ -56,6 +59,10 @@ export function useAppActions(s) {
   const { language, t } = useI18n();
   const reviewRequestSequenceRef = useRef(0);
   const replyRequestSequenceRef = useRef(0);
+  const architectureModuleRequestSequenceRef = useRef(0);
+  const dependencyRequestSequenceRef = useRef(0);
+  const callTreeRequestSequenceRef = useRef(0);
+  const projectLoadRequestSequenceRef = useRef(0);
   const reviewOperationRef = useRef(null);
   const batchAbortRef = useRef(null);
   const projectKeyRef = useRef(s.projectCacheKey);
@@ -82,6 +89,10 @@ export function useAppActions(s) {
     batchAbortRef.current = null;
     reviewRequestSequenceRef.current += 1;
     replyRequestSequenceRef.current += 1;
+    architectureModuleRequestSequenceRef.current += 1;
+    dependencyRequestSequenceRef.current += 1;
+    callTreeRequestSequenceRef.current += 1;
+    projectLoadRequestSequenceRef.current += 1;
     reviewOperationRef.current = null;
     s.setProjectCacheKey(null);
     s.setCodeFiles([]);
@@ -115,6 +126,10 @@ export function useAppActions(s) {
     s.setCallGraphScope({ type: 'project', filePath: null });
     s.setSelectedSearchRepo(null);
     s.setShowCodeGuide(false);
+    s.setShowArchitectureOverview(false);
+    s.setArchitectureModuleView(null);
+    s.setArchitectureModuleLoading(null);
+    s.architectureAutoOpenedRef.current = false;
     s.setFileOverviewData(null);
     s.setShowDependencyGraph(false);
     s.setLocalImportStatus('idle');
@@ -651,12 +666,22 @@ export function useAppActions(s) {
     setShowTour: s.setShowTour, setTourStep: s.setTourStep, resetProjectState,
   });
 
-  const restoreCachedProject = (cached, fallbackRepo) => {
+  const restoreCachedProject = (cached, fallbackRepo, analysisPreference) => {
     const snapshot = cached?.snapshot;
     if (!snapshot) return false;
+    const restoredRepo = snapshot.selectedRepo || fallbackRepo;
+    const requestedPreference = analysisPreference || restoredRepo?.analysisPreference || 'auto';
+    const cachedArchitectureIndex = projectArchitectureIndex(snapshot.repoData, snapshot.fileOverviewData);
+    if (requestedPreference === 'architecture' && !cachedArchitectureIndex) return false;
     const migratedReview = migrateReviewState(snapshot, { restoredAt: new Date().toISOString() });
     resetProjectState();
-    s.setSelectedRepo(snapshot.selectedRepo || fallbackRepo);
+    s.setLoading(false);
+    s.setLoadingStatus('');
+    s.setError('');
+    s.setSelectedRepo(restoredRepo ? {
+      ...restoredRepo,
+      analysisPreference: requestedPreference,
+    } : restoredRepo);
     s.setRepoData(snapshot.repoData);
     s.setCodeFiles(snapshot.codeFiles || []);
     s.setFileContents(snapshot.fileContents || {});
@@ -674,22 +699,37 @@ export function useAppActions(s) {
         .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0))[0]?.id || null,
     );
     s.setFileExplanations(snapshot.fileExplanations || {});
-    s.setCallTreeData(snapshot.callTreeData || null);
+    const restoredMode = effectiveProjectMode(cachedArchitectureIndex, requestedPreference);
+    const cachedCallTree = snapshot.callTreeData?.scope?.type === 'module' ? null : snapshot.callTreeData;
+    s.setCallTreeData(restoredMode === 'architecture' ? null : (cachedCallTree || null));
     s.setActiveFileIndex(Math.min(snapshot.activeFileIndex || 0, Math.max(0, (snapshot.codeFiles?.length || 1) - 1)));
     s.setProjectCacheKey(cached.id);
+    if (cachedArchitectureIndex && restoredMode === 'architecture') {
+      s.architectureAutoOpenedRef.current = true;
+      s.setShowArchitectureOverview(true);
+    }
     return true;
   };
 
-  const handleSelectRepo = async (repo) => {
+  const handleSelectRepo = async (repo, analysisPreference = 'auto') => {
+    const selected = { ...repo, analysisPreference };
     const cacheKey = projectCacheKeyForRepo(repo);
+    const cacheRequestId = ++projectLoadRequestSequenceRef.current;
     try {
       const cached = await getProjectCache(cacheKey);
-      if (restoreCachedProject(cached, repo)) return;
+      if (projectLoadRequestSequenceRef.current !== cacheRequestId) return;
+      if (restoreCachedProject(cached, selected, analysisPreference)) return;
     } catch (error) {
+      if (projectLoadRequestSequenceRef.current !== cacheRequestId) return;
       console.warn('读取 GitHub 项目本地缓存失败，将重新获取:', error.message);
     }
-    const loaded = await projectLoader.handleSelectRepo(repo);
-    if (!loaded) return;
+    if (projectLoadRequestSequenceRef.current !== cacheRequestId) return;
+    resetProjectState();
+    const loadRequestId = ++projectLoadRequestSequenceRef.current;
+    const loaded = await projectLoader.handleSelectRepo(selected, {
+      isCurrentRequest: () => projectLoadRequestSequenceRef.current === loadRequestId,
+    });
+    if (!loaded || projectLoadRequestSequenceRef.current !== loadRequestId) return;
     s.setProjectCacheKey(cacheKey);
   };
 
@@ -702,7 +742,7 @@ export function useAppActions(s) {
     s.setLoading(false);
     s.setLoadingStatus('');
   };
-  const handleImportLocal = async ({ kind, files }) => {
+  const handleImportLocal = async ({ kind, files, analysisMode = 'auto' }) => {
     s.setShowHomePage(false);
     s.setSelectedRepo(null);
     s.setSearchResults([]);
@@ -713,12 +753,12 @@ export function useAppActions(s) {
     try {
       s.setLoadingStatus(kind === 'zip' ? '正在安全解压本地 ZIP...' : '正在读取本地项目文件夹...');
       const prepared = kind === 'zip'
-        ? await prepareLocalZip(files?.[0])
-        : await prepareLocalDirectory(files);
+        ? await prepareLocalZip(files?.[0], { analysisMode })
+        : await prepareLocalDirectory(files, { analysisMode });
       const cacheKey = localProjectCacheKey(prepared.fingerprint);
       try {
         const cached = await getProjectCache(cacheKey);
-        if (restoreCachedProject(cached, null)) return;
+        if (restoreCachedProject(cached, null, analysisMode)) return;
       } catch (error) {
         console.warn('读取本地项目缓存失败，将重新分析:', error.message);
       }
@@ -731,26 +771,39 @@ export function useAppActions(s) {
         owner: { login: 'local' },
         description: `本地项目 · ${data.allFiles.length} 个文件 · ${data.dependencyGraph.stats.analyzedFileCount} 个源文件已分析`,
         isLocal: true,
+        analysisPreference: analysisMode,
       };
       const contents = Object.fromEntries(prepared.textFiles.map((file) => [file.path, file.content]));
       s.setSelectedRepo(localRepo);
-      s.setRepoData({ ...data, isLocal: true, importSummary: prepared.importSummary });
+      s.setRepoData({
+        ...data,
+        isLocal: true,
+        localFingerprint: prepared.fingerprint,
+        analysisPreference: analysisMode,
+        importSummary: prepared.importSummary,
+      });
       s.setCodeFiles(data.coreContents);
       s.setFileContents(contents);
       s.setFileOverviewData({
         ...data.dependencyGraph,
+        architectureIndex: data.architectureIndex,
         allPyFiles: data.dependencyGraph.files,
         coreFiles: data.coreFiles,
         descriptions: null,
         aiDescriptionStatus: 'pending',
         loading: false,
       });
-      s.setCallTreeData(data.callTreeData || generateCallTree(
+      s.setCallTreeData(data.analysisMode === 'architecture' ? null : (data.callTreeData || generateCallTree(
         Object.entries(contents).map(([path, content]) => ({ path, content })).filter((file) => isSymbolSource(file.path))
-      ));
+      )));
       s.setActiveFileIndex(0);
       s.setProjectCacheKey(cacheKey);
       s.setLocalImportStatus('idle');
+      const architectureIndex = data.architectureIndex || data.dependencyGraph?.architectureIndex;
+      if (effectiveProjectMode(architectureIndex, analysisMode) === 'architecture') {
+        s.architectureAutoOpenedRef.current = true;
+        s.setShowArchitectureOverview(true);
+      }
     } catch (error) {
       s.setSelectedRepo(null);
       s.setLocalImportStatus('error');
@@ -771,6 +824,7 @@ export function useAppActions(s) {
         source: s.selectedRepo.isLocal ? 'local' : 'github',
         fileCount: s.repoData.allFiles?.length || 0,
         snapshot: {
+          snapshotSchemaVersion: 2,
           selectedRepo: s.selectedRepo,
           repoData: s.repoData,
           codeFiles: s.codeFiles,
@@ -782,7 +836,9 @@ export function useAppActions(s) {
           reviewSummariesByFile: s.reviewSummariesByFile,
           reviewSessions: s.reviewSessions,
           fileExplanations: s.fileExplanations,
-          callTreeData: s.callTreeData,
+          callTreeData: s.architectureModuleView || s.callTreeData?.scope?.type === 'module'
+            ? null
+            : s.callTreeData,
           activeFileIndex: s.activeFileIndex,
         },
       }).catch((error) => console.warn('项目本地缓存写入失败:', error.message));
@@ -791,7 +847,7 @@ export function useAppActions(s) {
   }, [
     s.projectCacheKey, s.selectedRepo, s.loading, s.repoData, s.codeFiles, s.fileContents,
     s.fileOverviewData, s.chatHistories, s.reviewThreadsByFile, s.reviewSummariesByFile, s.reviewSessions,
-    s.fileExplanations, s.callTreeData, s.activeFileIndex,
+    s.fileExplanations, s.callTreeData, s.architectureModuleView, s.activeFileIndex,
   ]);
 
   const handleReset = (keepSearchResults = false) => {
@@ -832,7 +888,13 @@ export function useAppActions(s) {
     if (Object.prototype.hasOwnProperty.call(fileContentsRef.current, filePath)) return fileContentsRef.current[filePath];
     const opened = codeFilesRef.current.find((file) => file.path === filePath && !/^(?:\/\/|#)\s*加载/.test(file.content || ''));
     if (opened?.content) return opened.content;
-    if (s.selectedRepo?.isLocal) throw new Error(`“${filePath}”没有可读取的源码内容`);
+    if (s.selectedRepo?.isLocal) {
+      const content = await readPreparedLocalFile(s.repoData?.localFingerprint, filePath);
+      if (content == null) throw new Error(`“${filePath}”未保存在当前会话中，请重新连接原本地项目`);
+      fileContentsRef.current = { ...fileContentsRef.current, [filePath]: content };
+      s.setFileContents((current) => ({ ...current, [filePath]: content }));
+      return content;
+    }
     const content = await getFileContent(
       s.selectedRepo.owner.login,
       s.selectedRepo.name,
@@ -867,8 +929,23 @@ export function useAppActions(s) {
       return;
     }
     if (s.selectedRepo?.isLocal) {
-      s.setLoadingFilePath(null);
-      s.setError(`“${filePath}”是二进制文件、敏感配置或超过本地读取限制，无法在编辑器中打开`);
+      const tempIndex = s.codeFiles.length;
+      s.setCodeFiles([...s.codeFiles, { path: filePath, content: '// 加载中...' }]);
+      s.setActiveFileIndex(tempIndex);
+      try {
+        const content = await readPreparedLocalFile(s.repoData?.localFingerprint, filePath);
+        if (content == null) throw new Error('文件未保存在当前会话中，或属于敏感/二进制/超大文件');
+        fileContentsRef.current = { ...fileContentsRef.current, [filePath]: content };
+        s.setFileContents((current) => ({ ...current, [filePath]: content }));
+        s.setCodeFiles((current) => current.map((file, index) => index === tempIndex ? { path: filePath, content } : file));
+        if (targetFunc) s.setPendingNavigate(targetFunc);
+      } catch (error) {
+        s.setCodeFiles((current) => current.filter((_, index) => index !== tempIndex));
+        s.setActiveFileIndex(Math.max(0, tempIndex - 1));
+        s.setError(`无法打开“${filePath}”：${error.message}`);
+      } finally {
+        s.setLoadingFilePath(null);
+      }
       return;
     }
     const tempIndex = s.codeFiles.length;
@@ -884,6 +961,121 @@ export function useAppActions(s) {
     } finally {
       s.setLoadingFilePath(null);
     }
+  };
+
+  const openArchitectureModule = async (filePathsOrModule, maybeModule) => {
+    const module = maybeModule || filePathsOrModule;
+    if (!module?.id || !s.fileOverviewData) return;
+    const requestId = ++architectureModuleRequestSequenceRef.current;
+    const isCurrentRequest = () => architectureModuleRequestSequenceRef.current === requestId;
+    const initial = scopeDependencyGraph(s.fileOverviewData, module);
+    s.setArchitectureModuleView({ module, data: initial, error: '' });
+    s.setArchitectureModuleLoading(module.id);
+    s.setCallTreeData(null);
+    s.setShowArchitectureOverview(false);
+    s.setShowDependencyGraph(true);
+
+    try {
+      let graph;
+      if (s.selectedRepo?.isLocal) {
+        const sourcePaths = initial?.files || [];
+        const maxModuleFiles = 1500;
+        const maxModuleBytes = 12 * 1024 * 1024;
+        const cachedTextFiles = [];
+        const cachedPaths = new Set();
+        let cachedBytes = 0;
+        for (const path of sourcePaths) {
+          const content = fileContentsRef.current[path];
+          if (typeof content !== 'string' || /^(?:\/\/|#)\s*加载/.test(content)) continue;
+          const byteLength = new TextEncoder().encode(content).byteLength;
+          if (cachedTextFiles.length >= maxModuleFiles || cachedBytes + byteLength > maxModuleBytes) break;
+          cachedTextFiles.push({ path, content });
+          cachedPaths.add(path);
+          cachedBytes += byteLength;
+        }
+        const remainingFileBudget = Math.max(0, maxModuleFiles - cachedTextFiles.length);
+        const remainingByteBudget = Math.max(0, maxModuleBytes - cachedBytes);
+        const remainingPaths = sourcePaths.filter((path) => !cachedPaths.has(path));
+        const loaded = remainingFileBudget > 0 && remainingByteBudget > 0
+          ? await readPreparedLocalFiles(
+            s.repoData?.localFingerprint,
+            remainingPaths,
+            {
+              maxFiles: remainingFileBudget,
+              maxTotalBytes: remainingByteBudget,
+            },
+          )
+          : {
+            textFiles: [],
+            truncated: remainingPaths.length > 0,
+          };
+        const textFilesByPath = new Map(
+          [...cachedTextFiles, ...loaded.textFiles].map((file) => [file.path, file]),
+        );
+        const textFiles = sourcePaths.map((path) => textFilesByPath.get(path)).filter(Boolean);
+        const truncated = loaded.truncated || textFiles.length < sourcePaths.length;
+        if (!isCurrentRequest()) return;
+        if (!textFiles.length) throw new Error('当前会话没有这个模块的可读源码，请重新连接原本地项目');
+        graph = await analyzeLocalModule({
+          projectName: s.repoData?.repoName || s.selectedRepo?.name || '本地项目',
+          allFiles: s.repoData?.allFiles || module.files,
+          textFiles,
+          scopeFiles: sourcePaths,
+          moduleId: module.id,
+          truncated,
+        });
+        if (!isCurrentRequest()) return;
+        const nextContents = Object.fromEntries(textFiles.map((file) => [file.path, file.content]));
+        fileContentsRef.current = { ...fileContentsRef.current, ...nextContents };
+        s.setFileContents((current) => ({ ...current, ...nextContents }));
+      } else {
+        const owner = s.selectedRepo?.owner?.login || s.selectedRepo?.full_name?.split('/')[0];
+        const repository = s.selectedRepo?.name || s.selectedRepo?.full_name?.split('/')[1];
+        graph = await getDependencyGraph(owner, repository, s.repoData?.defaultBranch, { moduleRoot: module.root });
+        if (!isCurrentRequest()) return;
+      }
+      const scoped = scopeDependencyGraph(graph, module);
+      s.setArchitectureModuleView({ module, data: scoped || initial, error: '' });
+      s.setCallTreeData(graph.callTreeData ? {
+        ...graph.callTreeData,
+        scope: { type: 'module', moduleId: module.id, root: module.root },
+      } : null);
+    } catch (error) {
+      if (!isCurrentRequest()) return;
+      console.warn('模块按需分析失败，保留已有模块索引:', error.message);
+      const message = error.message || '模块分析失败';
+      s.setArchitectureModuleView({
+        module,
+        data: initial,
+        error: message,
+      });
+    } finally {
+      if (isCurrentRequest()) s.setArchitectureModuleLoading(null);
+    }
+  };
+
+  const closeArchitectureModuleView = () => {
+    architectureModuleRequestSequenceRef.current += 1;
+    s.setArchitectureModuleLoading(null);
+    s.setArchitectureModuleView(null);
+    s.setCallTreeData(null);
+    s.setShowDependencyGraph(false);
+  };
+
+  const saveFileOverviewAnalysis = (filePath, record, context = {}) => {
+    if (!context.projectKey || context.projectKey !== projectKeyRef.current) return;
+    const appendRecord = (overview) => overview ? {
+      ...overview,
+      fileAnalysisHistories: {
+        ...(overview.fileAnalysisHistories || {}),
+        [filePath]: appendAnalysisHistory(overview.fileAnalysisHistories?.[filePath], record),
+      },
+    } : overview;
+    s.setFileOverviewData((current) => appendRecord(current));
+    s.setArchitectureModuleView((current) => current?.data
+      && current.module?.id === context.scopeId
+      ? { ...current, data: appendRecord(current.data) }
+      : current);
   };
 
   const normalizeReviewPath = (item) => typeof item === 'string' ? item : item?.path;
@@ -1246,7 +1438,14 @@ export function useAppActions(s) {
   // ---- 项目符号调用图 ----
   // 优先读取快照中的 v2 调用图；缺少时根据已加载源码构建。
   useEffect(() => {
-    if (s.loading || s.callTreeData?.version === 2) return;
+    if (s.loading) return;
+    const architectureIndex = projectArchitectureIndex(s.repoData, s.fileOverviewData);
+    if (effectiveProjectMode(architectureIndex, s.selectedRepo?.analysisPreference) === 'architecture') {
+      if (!s.architectureModuleView && s.callTreeData) s.setCallTreeData(null);
+      if (s.callTreeLoading) s.setCallTreeLoading(false);
+      return;
+    }
+    if (s.callTreeData?.version === 2) return;
     const embedded = s.repoData?.callTreeData
       || s.fileOverviewData?.callTreeData
       || s.repoData?.dependencyGraph?.callTreeData;
@@ -1259,20 +1458,27 @@ export function useAppActions(s) {
       const owner = s.selectedRepo.owner?.login || s.selectedRepo.full_name?.split('/')[0];
       const repository = s.selectedRepo.name || s.selectedRepo.full_name?.split('/')[1];
       if (owner && repository) {
+        const requestId = ++callTreeRequestSequenceRef.current;
         s.setCallTreeLoading(true);
-        getDependencyGraph(owner, repository, s.repoData?.defaultBranch)
+        getDependencyGraph(owner, repository, s.repoData?.defaultBranch, {
+          analysisMode: s.selectedRepo?.analysisPreference,
+        })
           .then((graph) => {
+            if (callTreeRequestSequenceRef.current !== requestId) return;
             if (graph.callTreeData) {
               s.setCallTreeData(graph.callTreeData);
               s.setFileOverviewData((current) => current ? { ...current, callTreeData: graph.callTreeData, coverage: graph.coverage || current.coverage } : current);
             }
           })
           .catch((error) => {
+            if (callTreeRequestSequenceRef.current !== requestId) return;
             console.warn('项目调用图重建失败，将使用已读取源码:', error.message);
             const knownFiles = Object.entries(s.fileContents || {}).map(([path, content]) => ({ path, content })).filter((file) => isSymbolSource(file.path));
             if (knownFiles.length) s.setCallTreeData(generateCallTree(knownFiles));
           })
-          .finally(() => s.setCallTreeLoading(false));
+          .finally(() => {
+            if (callTreeRequestSequenceRef.current === requestId) s.setCallTreeLoading(false);
+          });
         return;
       }
     }
@@ -1284,7 +1490,10 @@ export function useAppActions(s) {
     try { s.setCallTreeData(generateCallTree(knownFiles)); }
     catch (error) { console.error('符号调用图生成失败:', error.message); }
     finally { s.setCallTreeLoading(false); }
-  }, [s.loading, s.callTreeData, s.callTreeLoading, s.repoData, s.fileOverviewData, s.fileContents, s.selectedRepo]);
+  }, [
+    s.loading, s.callTreeData, s.callTreeLoading, s.repoData, s.fileOverviewData,
+    s.fileContents, s.selectedRepo, s.architectureModuleView,
+  ]);
 
   // ---- 文件全景图 ----
   useEffect(() => {
@@ -1303,13 +1512,24 @@ export function useAppActions(s) {
     }
     const owner = s.selectedRepo.owner?.login || repoName.split('/')[0];
     const repository = s.selectedRepo.name || repoName.split('/')[1];
-    getDependencyGraph(owner, repository, s.repoData.defaultBranch)
+    const requestId = ++dependencyRequestSequenceRef.current;
+    getDependencyGraph(owner, repository, s.repoData.defaultBranch, {
+      analysisMode: s.selectedRepo?.analysisPreference,
+    })
       .then((graph) => {
+        if (dependencyRequestSequenceRef.current !== requestId) return;
         s.setFileOverviewData({ ...graph, allPyFiles: graph.files, coreFiles: s.repoData.coreFiles || [], descriptions: null, aiDescriptionStatus: 'pending', loading: false });
-        if (graph.callTreeData) s.setCallTreeData(graph.callTreeData);
+        const architectureIndex = projectArchitectureIndex(s.repoData, graph);
+        const mode = effectiveProjectMode(architectureIndex, s.selectedRepo?.analysisPreference);
+        s.setCallTreeData(mode === 'architecture' ? null : (graph.callTreeData || null));
+        if (!s.architectureAutoOpenedRef.current && mode === 'architecture') {
+          s.architectureAutoOpenedRef.current = true;
+          s.setShowArchitectureOverview(true);
+        }
         s.setCallTreeLoading(false);
       })
       .catch((error) => {
+        if (dependencyRequestSequenceRef.current !== requestId) return;
         console.error('完整依赖图分析失败，回退到已加载 Python 文件:', error);
         const pythonFiles = sourceFiles.filter((file) => file.endsWith('.py'));
         const dependencies = parsePythonDependencies(pythonFiles, s.codeFiles);
@@ -1325,7 +1545,9 @@ export function useAppActions(s) {
           stats: { fileCount: pythonFiles.length, analyzedFileCount: s.codeFiles.filter((file) => file.path.endsWith('.py')).length, edgeCount: Object.values(dependencies).flat().length, cycleCount: 0, languages: { Python: pythonFiles.length }, truncated: true },
         });
         const knownFiles = Object.entries(s.fileContents || {}).map(([path, content]) => ({ path, content })).filter((file) => isSymbolSource(file.path));
-        if (knownFiles.length) s.setCallTreeData(generateCallTree(knownFiles));
+        const requestedArchitecture = s.selectedRepo?.analysisPreference === 'architecture'
+          || (s.selectedRepo?.analysisPreference !== 'standard' && sourceFiles.length >= 800);
+        s.setCallTreeData(!requestedArchitecture && knownFiles.length ? generateCallTree(knownFiles) : null);
         s.setCallTreeLoading(false);
       });
   }, [s.repoData, s.codeFiles, s.loading, s.fileOverviewData, s.selectedRepo]);
@@ -1336,6 +1558,8 @@ export function useAppActions(s) {
     const overview = s.fileOverviewData;
     const files = overview?.files || overview?.allPyFiles || [];
     if (!overview || overview.loading || !files.length || !s.selectedRepo || !s.projectCacheKey) return;
+    const architectureIndex = projectArchitectureIndex(s.repoData, overview);
+    if (effectiveProjectMode(architectureIndex, s.selectedRepo.analysisPreference) === 'architecture') return;
     const descriptionVersion = 'v3:' + language;
     const analysisProjectKey = s.projectCacheKey + ':' + language;
     const locallyCached = cachedAnalysisForLanguage(overview, language, files);
@@ -1407,7 +1631,8 @@ export function useAppActions(s) {
     // 搜索 & 项目
     handleSearch, handleSelectRepo, handleOpenCachedProject, handleImportLocal, handleReset,
     // 文件
-    handleFileClick, loadFileSource, handleExplainFile, currentExplanation,
+    handleFileClick, loadFileSource, openArchitectureModule, closeArchitectureModuleView,
+    saveFileOverviewAnalysis, handleExplainFile, currentExplanation,
     // 聊天
     sendChat,
     // 只读审查与行内评论

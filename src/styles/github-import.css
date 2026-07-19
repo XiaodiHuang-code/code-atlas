@@ -386,6 +386,12 @@
   white-space:nowrap;
 }
 
+.github-confirm-card > .analysis-mode-selector {
+  width: 100%;
+  margin: 14px 0 2px;
+  text-align: left;
+}
+
 .github-confirm-action svg {
   flex:0 0 auto;
 }

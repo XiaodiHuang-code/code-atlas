@@ -17,7 +17,8 @@ export function createApp({ production = process.env.NODE_ENV === 'production', 
   const app = express();
 
   app.use(cors());
-  app.use(express.json({ limit: '16mb' }));
+  // 架构模式只上传一个受限模块或均衡样本；为 JSON 转义留出余量。
+  app.use(express.json({ limit: '24mb' }));
 
   app.use('/api/search', searchRouter);
   app.use('/api/repo/code', repoRouter);

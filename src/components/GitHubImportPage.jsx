@@ -1,6 +1,7 @@
 import { ArrowRight, Github, Loader2, RefreshCw, Search, Star, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
+import AnalysisModeSelector from './AnalysisModeSelector';
 import LocalProjectPicker from './LocalProjectPicker';
 
 function RepoCard({ repo, onSelect, language }) {
@@ -21,11 +22,13 @@ export default function GitHubImportPage({
 }) {
   const { language, t } = useI18n();
   const requestedInitialTrending = useRef(false);
+  const [analysisMode, setAnalysisMode] = useState('auto');
   useEffect(() => {
     if (requestedInitialTrending.current) return;
     requestedInitialTrending.current = true;
     onLoadTrending?.();
   }, [onLoadTrending]);
+  useEffect(() => setAnalysisMode('auto'), [selected?.id, selected?.full_name]);
 
   const list = results.length ? results : trending;
   const title = results.length
@@ -67,7 +70,8 @@ export default function GitHubImportPage({
             <h3>{selected.full_name}</h3>
             <p>{selected.description || t('noDescription')}</p>
             <div><span>{selected.language || t('unknown')}</span><span><Star size={13} />{Number(selected.stargazers_count || 0).toLocaleString()}</span></div>
-            <button className="github-confirm-action" type="button" onClick={() => onConfirm(selected)}><Github size={17} />{t('confirmImport')}<ArrowRight size={15} /></button>
+            <AnalysisModeSelector value={analysisMode} onChange={setAnalysisMode} />
+            <button className="github-confirm-action" type="button" onClick={() => onConfirm(selected, analysisMode)}><Github size={17} />{t('confirmImport')}<ArrowRight size={15} /></button>
           </div>
         </div>
       )}

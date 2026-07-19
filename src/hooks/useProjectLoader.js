@@ -16,17 +16,18 @@ export function createProjectLoader(setters) {
     setLoadingStatus,
     setShowTour,
     setTourStep,
-    resetProjectState,
   } = setters;
 
-  const handleSelectRepo = async (repo) => {
-    resetProjectState();
+  const handleSelectRepo = async (repo, { isCurrentRequest = () => true } = {}) => {
     setSelectedRepo(repo);
     setLoading(true);
     setError('');
 
     try {
-      const data = await getRepoCode(repo.owner.login, repo.name, setLoadingStatus);
+      const data = await getRepoCode(repo.owner.login, repo.name, (status) => {
+        if (isCurrentRequest()) setLoadingStatus(status);
+      });
+      if (!isCurrentRequest()) return null;
       applyRepositoryData(data, setters);
       if (!localStorage.getItem('tourCompleted')) {
         setShowTour(true);
@@ -34,12 +35,15 @@ export function createProjectLoader(setters) {
       }
       return data;
     } catch (error) {
+      if (!isCurrentRequest()) return null;
       setError(error.message || '获取代码失败，请选择其他项目');
       setSelectedRepo(null);
       return null;
     } finally {
-      setLoading(false);
-      setLoadingStatus('');
+      if (isCurrentRequest()) {
+        setLoading(false);
+        setLoadingStatus('');
+      }
     }
   };
 

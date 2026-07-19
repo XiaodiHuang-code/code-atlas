@@ -48,9 +48,15 @@ export async function getRepoCode(owner, repo, onStatus) {
   return data;
 }
 
-export async function getDependencyGraph(owner, repo, branch) {
+export async function getDependencyGraph(owner, repo, branch, options = {}) {
   const params = new URLSearchParams({ owner, repo });
   if (branch) params.set('branch', branch);
+  if (options.analysisMode === 'standard' || options.analysisMode === 'architecture') {
+    params.set('analysisMode', options.analysisMode);
+  }
+  if (Object.prototype.hasOwnProperty.call(options, 'moduleRoot') && options.moduleRoot != null) {
+    params.set('moduleRoot', options.moduleRoot || '.');
+  }
   const response = await fetch(`${API_BASE}/api/repo/dependencies?${params.toString()}`, {
     headers: jsonHeaders(),
   });
@@ -67,10 +73,25 @@ export async function analyzeLocalProject(project) {
       projectName: project.projectName,
       allFiles: project.allFiles,
       textFiles: project.textFiles,
+      fingerprint: project.fingerprint,
+      analysisMode: project.analysisMode,
+      analysisPreference: project.analysisPreference,
+      projectProfile: project.projectProfile,
     }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) throw new Error(data.error || '本地项目解析失败');
+  return data;
+}
+
+export async function analyzeLocalModule(project) {
+  const response = await fetch(`${API_BASE}/api/repo/local/module`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify(project),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) throw new Error(data.error || '本地模块解析失败');
   return data;
 }
 

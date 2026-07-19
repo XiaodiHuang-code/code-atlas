@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
-import { analyzeLocalProject } from './localProject.js';
-import { prepareLocalDirectory, prepareLocalZip } from '../../src/lib/localProject.js';
+import { analyzeLocalModule, analyzeLocalProject } from './localProject.js';
+import { prepareLocalDirectory, prepareLocalZip, profileLocalProject } from '../../src/lib/localProject.js';
 
 function fakeFile(name, content, relativePath = name) {
   const bytes = typeof content === 'string' ? strToU8(content) : content;
@@ -56,6 +56,21 @@ test('imports a ZIP project and strips its explicit root folder', async () => {
   assert.equal(result.dependencyGraph.stats.analyzedFileCount, 2);
 });
 
+test('does not treat ZIP entries skipped by the extraction budget as empty source files', async () => {
+  const source = strToU8(`export const value = "${'x'.repeat(400 * 1024 - 64)}";`);
+  const archiveEntries = Object.fromEntries(Array.from({ length: 165 }, (_, index) => [
+    `large/src/file-${String(index).padStart(3, '0')}.js`,
+    source,
+  ]));
+  const prepared = await prepareLocalZip(fakeFile('large.zip', zipSync(archiveEntries)), {
+    analysisMode: 'architecture',
+  });
+
+  assert.ok(prepared.importSummary.skippedBudget > 0);
+  assert.ok(prepared.textFiles.length > 0);
+  assert.ok(prepared.textFiles.every((entry) => entry.content.length > 0));
+});
+
 test('rejects ZIP path traversal and server-side paths outside the project', async () => {
   const bytes = zipSync({ '../escape.py': strToU8('print(1)') });
   await assert.rejects(() => prepareLocalZip(fakeFile('bad.zip', bytes)), /路径穿越/);
@@ -64,4 +79,42 @@ test('rejects ZIP path traversal and server-side paths outside the project', asy
     allFiles: ['../escape.py'],
     textFiles: [{ path: '../escape.py', content: 'print(1)' }],
   }), /路径穿越/);
+});
+
+test('large local inventories switch to architecture mode instead of failing at 3000 files', () => {
+  const allFiles = ['src/main.ts', ...Array.from({ length: 3000 }, (_, index) => `assets/item-${index}.txt`)];
+  const profile = profileLocalProject(allFiles);
+  assert.equal(profile.recommendedMode, 'architecture');
+
+  const result = analyzeLocalProject({
+    projectName: 'large-local',
+    allFiles,
+    textFiles: [{ path: 'src/main.ts', content: 'export function main() { return true; }' }],
+    analysisMode: 'architecture',
+    projectProfile: profile,
+  });
+  assert.equal(result.analysisMode, 'architecture');
+  assert.equal(result.dependencyGraph.stats.fileCount, 1);
+  assert.equal(result.callTreeData, null);
+  assert.equal(result.architectureIndex.profile.recommendedMode, 'architecture');
+});
+
+test('local automatic mode uses the same inclusive large-project boundary as the server', () => {
+  const allFiles = ['src/main.ts', ...Array.from({ length: 1999 }, (_, index) => `assets/item-${index}.txt`)];
+  assert.equal(allFiles.length, 2000);
+  assert.equal(profileLocalProject(allFiles).recommendedMode, 'architecture');
+});
+
+test('analyzes one local architecture module without building a project-wide call tree', () => {
+  const result = analyzeLocalModule({
+    projectName: 'workspace',
+    allFiles: ['packages/app/src/index.ts', 'packages/core/src/index.ts'],
+    scopeFiles: ['packages/app/src/index.ts'],
+    textFiles: [{ path: 'packages/app/src/index.ts', content: 'export function start() { return true; }' }],
+    moduleId: 'module:packages/app',
+  });
+  assert.equal(result.scope.moduleId, 'module:packages/app');
+  assert.equal(result.coverage.mode, 'local-module');
+  assert.equal(result.coverage.analyzed, 1);
+  assert.equal(result.callTreeData.stats.functions, 1);
 });

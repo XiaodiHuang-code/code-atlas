@@ -134,6 +134,9 @@ export default function FileOverviewGraph({
   coverage,
   repoName,
   projectKey,
+  scopeName,
+  scopeId,
+  analysisError,
   fileContents = {},
   codeFiles = [],
   onSaveFileAnalysis,
@@ -168,6 +171,7 @@ export default function FileOverviewGraph({
   const [zoom, setZoom] = useState(1);
   const panRef = useRef(pan);
   const zoomRef = useRef(zoom);
+  const defaultViewportRef = useRef({ pan: { x: 0, y: 0 }, zoom: 1 });
   const [dragging, setDragging] = useState(false);
   const dragStart = useRef({ svgX: 0, svgY: 0, panX: 0, panY: 0, pointerId: null });
   const canvasRef = useRef(null);
@@ -388,7 +392,7 @@ export default function FileOverviewGraph({
   }, []);
 
   const resetViewport = useCallback(() => {
-    updateViewport({ x: 0, y: 0 }, 1);
+    updateViewport(defaultViewportRef.current.pan, defaultViewportRef.current.zoom);
   }, [updateViewport]);
 
   const handleSearchSelect = useCallback((result) => {
@@ -536,6 +540,16 @@ export default function FileOverviewGraph({
   }, []);
 
   const svgHeight = Math.max(450, totalHeight + 60);
+  useEffect(() => {
+    const visibleWidth = Math.max(1, containerWidth);
+    const readableZoom = Math.max(1, Math.min(6, (110 * canvasWidth) / (164 * visibleWidth)));
+    const nextViewport = {
+      zoom: readableZoom,
+      pan: { x: (canvasWidth * (1 - readableZoom)) / 2, y: 0 },
+    };
+    defaultViewportRef.current = nextViewport;
+    updateViewport(nextViewport.pan, nextViewport.zoom);
+  }, [canvasWidth, containerWidth, svgHeight, updateViewport]);
   const isCore = (f) => coreFiles?.includes(f);
   const focusFile = hoveredFile || selectedFile;
   const selectedInfo = selectedFile ? infoMap[selectedFile] : null;
@@ -590,7 +604,7 @@ export default function FileOverviewGraph({
         createdAt: result.generatedAt,
         cached: result.cached,
       });
-      onSaveFileAnalysis?.(filePath, record);
+      onSaveFileAnalysis?.(filePath, record, { projectKey, scopeId: scopeId || 'project' });
       setHistorySelection((current) => ({ ...current, [filePath]: record.id }));
     } catch (error) {
       setFileAnalysisErrors((current) => ({
@@ -610,13 +624,16 @@ export default function FileOverviewGraph({
             <circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/>
             <line x1="12" y1="8" x2="5" y2="16"/><line x1="12" y1="8" x2="19" y2="16"/>
           </svg>
-          {t('graphTitle')}
+          {scopeName ? t('moduleGraphTitle', { module: scopeName }) : t('graphTitle')}
         </h3>
         <div className="fog-header-actions">
           {loading && (
             <span className="fog-loading-inline">
               <Loader size={13} className="fog-spin" /> {t('staticAnalyzing')}
             </span>
+          )}
+          {analysisError && (
+            <span className="fog-ai-status error" title={analysisError}>{t('moduleAnalysisFailed')}</span>
           )}
           {aiDescriptionStatus === 'loading' && (
             <span className="fog-ai-status loading"><Loader size={13} className="fog-spin" /> {t('aiReadingAll')}</span>
@@ -677,9 +694,10 @@ export default function FileOverviewGraph({
         >
         <svg
           ref={svgRef}
-          width={canvasWidth}
+          width="100%"
           height={isMaximized ? '100%' : svgHeight}
           viewBox={`0 0 ${canvasWidth} ${svgHeight}`}
+          preserveAspectRatio="xMidYMin meet"
           className="fog-svg"
         >
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>

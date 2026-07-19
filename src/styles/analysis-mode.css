@@ -1,0 +1,87 @@
+.analysis-mode-selector {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.analysis-mode-selector legend {
+  margin: 0 0 8px;
+  padding: 0;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.analysis-mode-selector > div {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+  padding: 4px;
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+}
+
+.analysis-mode-selector button {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: var(--text-secondary);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .16s ease, background .16s ease, color .16s ease, box-shadow .16s ease;
+}
+
+.analysis-mode-selector button:hover {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-primary) 72%, transparent);
+}
+
+.analysis-mode-selector button.active {
+  border-color: color-mix(in srgb, var(--accent-color) 48%, var(--border-color));
+  color: var(--text-primary);
+  background: var(--bg-primary);
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--accent-color) 10%, transparent);
+}
+
+.analysis-mode-selector button > svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--accent-color);
+}
+
+.analysis-mode-selector button span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.analysis-mode-selector button strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.analysis-mode-selector button small {
+  color: var(--text-tertiary, var(--text-secondary));
+  font-size: 10px;
+  line-height: 1.35;
+}
+
+.analysis-mode-selector.compact legend { display: none; }
+.analysis-mode-selector.compact > div { gap: 4px; padding: 3px; }
+.analysis-mode-selector.compact button { justify-content: center; padding: 7px; }
+
+@media (max-width: 680px) {
+  .analysis-mode-selector > div { grid-template-columns: 1fr; }
+}

@@ -49,6 +49,9 @@ export function useAppState() {
   const [showCallTreeGraph, setShowCallTreeGraph] = useState(false);
   const [callGraphScope, setCallGraphScope] = useState({ type: 'project', filePath: null });
   const [showCodeGuide, setShowCodeGuide] = useState(false);
+  const [showArchitectureOverview, setShowArchitectureOverview] = useState(false);
+  const [architectureModuleView, setArchitectureModuleView] = useState(null);
+  const [architectureModuleLoading, setArchitectureModuleLoading] = useState(null);
 
   const [fileOverviewData, setFileOverviewData] = useState(null);
   const [showDependencyGraph, setShowDependencyGraph] = useState(false);
@@ -88,6 +91,7 @@ export function useAppState() {
   const explainBtnRef = useRef(null);
   const chatBtnRef = useRef(null);
   const urlRestoredRef = useRef(false);
+  const architectureAutoOpenedRef = useRef(false);
 
   return {
     showHomePage, setShowHomePage,
@@ -108,6 +112,9 @@ export function useAppState() {
     callTreeData, setCallTreeData, callTreeLoading, setCallTreeLoading,
     pendingNavigate, setPendingNavigate, showCallTreeGraph, setShowCallTreeGraph,
     callGraphScope, setCallGraphScope, showCodeGuide, setShowCodeGuide,
+    showArchitectureOverview, setShowArchitectureOverview,
+    architectureModuleView, setArchitectureModuleView,
+    architectureModuleLoading, setArchitectureModuleLoading,
     fileOverviewData, setFileOverviewData, showDependencyGraph, setShowDependencyGraph,
     sidebarWidth, setSidebarWidth, chatWidth, setChatWidth,
     showChat, setShowChat, chatHistories, setChatHistories,
@@ -129,6 +136,6 @@ export function useAppState() {
     reviewError, setReviewError,
     showTour, setShowTour, tourStep, setTourStep,
     spotlightStyle, setSpotlightStyle, tooltipStyle, setTooltipStyle,
-    sidebarRef, editorRef, explainBtnRef, chatBtnRef, urlRestoredRef,
+    sidebarRef, editorRef, explainBtnRef, chatBtnRef, urlRestoredRef, architectureAutoOpenedRef,
   };
 }

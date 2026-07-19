@@ -1,17 +1,19 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { FileArchive, FolderOpen, ShieldCheck } from 'lucide-react';
 import { useI18n } from '../i18n';
+import AnalysisModeSelector from './AnalysisModeSelector';
 
 export default function LocalProjectPicker({ onImport, disabled = false, compact = false }) {
   const { t } = useI18n();
   const folderInputRef = useRef(null);
   const zipInputRef = useRef(null);
+  const [analysisMode, setAnalysisMode] = useState('auto');
 
   const handleFiles = (kind, event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
     if (!files.length) return;
-    onImport?.({ kind, files });
+    onImport?.({ kind, files, analysisMode });
   };
 
   return (
@@ -42,6 +44,7 @@ export default function LocalProjectPicker({ onImport, disabled = false, compact
           <FileArchive size={17} /> {t('uploadZip')}
         </button>
       </div>
+      {!compact && <AnalysisModeSelector value={analysisMode} onChange={setAnalysisMode} />}
       {!compact && (
         <p className="local-project-privacy">
           <ShieldCheck size={14} /> {t('localPrivacy')}
