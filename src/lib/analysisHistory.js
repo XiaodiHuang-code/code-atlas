@@ -17,6 +17,16 @@ function recordIdentity(record) {
   ].map((value) => String(value || '')).join('|');
 }
 
+function stableValueHash(value) {
+  const text = JSON.stringify(value) || '';
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 export function createAnalysisRecord(analysis, metadata = {}) {
   const createdAt = text(metadata.createdAt)
     || text(analysis?.generatedAt)
@@ -40,10 +50,17 @@ export function createAnalysisRecord(analysis, metadata = {}) {
 }
 
 export function normalizeAnalysisHistory(history, legacyAnalysis, legacyMetadata = {}) {
-  const records = (Array.isArray(history) ? history : []).flatMap((item) => {
+  const records = (Array.isArray(history) ? history : []).flatMap((item, index) => {
     if (!item) return [];
-    if (item.analysis) return [createAnalysisRecord(item.analysis, item)];
-    return [createAnalysisRecord(item, { ...legacyMetadata, legacy: true })];
+    if (item.analysis) return [createAnalysisRecord(item.analysis, {
+      ...item,
+      id: item.id || `legacy:${stableValueHash(item.analysis)}:${index}`,
+    })];
+    return [createAnalysisRecord(item, {
+      ...legacyMetadata,
+      id: `legacy:${stableValueHash(item)}:${index}`,
+      legacy: true,
+    })];
   });
 
   if (legacyAnalysis) {

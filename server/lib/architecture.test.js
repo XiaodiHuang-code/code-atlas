@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildArchitectureIndex } from './architecture.js';
+import { analyzeModulePositions, buildArchitectureIndex } from './architecture.js';
 
 function packageFile(path, value) {
   return { path, content: JSON.stringify(value) };
@@ -73,6 +73,12 @@ test('discovers workspace packages, assigns files to the deepest manifest, and a
   assert.equal(app.kind, 'workspace-package');
   assert.equal(formatter.kind, 'package');
   assert.equal(formatter.workspace.member, false);
+  assert.deepEqual(app.position.roles, ['entry']);
+  assert.deepEqual(app.position.outgoingModuleIds, [
+    'module:packages/app/plugins/formatter',
+    'module:packages/core',
+  ]);
+  assert.equal(app.position.outDegree, 2);
 
   const appToCore = index.moduleEdges.find((edge) => (
     edge.from === 'module:packages/app' && edge.to === 'module:packages/core'
@@ -263,4 +269,93 @@ test('produces byte-for-byte stable JSON for reordered inputs', () => {
   const first = buildArchitectureIndex(files, code, graph);
   const second = buildArchitectureIndex([...files].reverse(), [...code].reverse(), reversedGraph);
   assert.equal(JSON.stringify(first), JSON.stringify(second));
+});
+
+test('classifies deterministic module positions and aggregates directional evidence', () => {
+  const positions = analyzeModulePositions(
+    ['module:d', 'module:c', 'module:b', 'module:a'],
+    [
+      {
+        from: 'module:b',
+        to: 'module:c',
+        evidenceCount: 3,
+        counts: { manifest: 1, file: 1, workspaceImport: 1 },
+      },
+      {
+        from: 'module:a',
+        to: 'module:b',
+        evidenceCount: 2,
+        counts: { manifest: 1, file: 1, workspaceImport: 0 },
+      },
+    ],
+  );
+
+  assert.deepEqual(positions['module:a'], {
+    primaryRole: 'entry',
+    roles: ['entry', 'leaf'],
+    inDegree: 0,
+    outDegree: 1,
+    totalDegree: 1,
+    incomingModuleIds: [],
+    outgoingModuleIds: ['module:b'],
+    incomingEvidenceCount: 0,
+    outgoingEvidenceCount: 2,
+    totalEvidenceCount: 2,
+    referenceEvidenceCount: { incoming: 0, outgoing: 1, total: 1 },
+    evidenceCounts: {
+      incoming: { manifest: 0, file: 0, workspaceImport: 0 },
+      outgoing: { manifest: 1, file: 1, workspaceImport: 0 },
+      total: { manifest: 1, file: 1, workspaceImport: 0 },
+    },
+    cycle: { member: false, size: 0, moduleIds: [] },
+  });
+  assert.equal(positions['module:b'].primaryRole, 'hub');
+  assert.deepEqual(positions['module:b'].roles, ['hub']);
+  assert.deepEqual(positions['module:b'].evidenceCounts.total, {
+    manifest: 2,
+    file: 2,
+    workspaceImport: 1,
+  });
+  assert.deepEqual(positions['module:c'].roles, ['foundation', 'leaf']);
+  assert.deepEqual(positions['module:d'].roles, ['isolated']);
+});
+
+test('marks strongly connected components and self-loops as cycles', () => {
+  const positions = analyzeModulePositions(
+    ['module:c', 'module:b', 'module:a', 'module:self'],
+    [
+      { from: 'module:c', to: 'module:a', evidenceCount: 1, counts: {} },
+      { from: 'module:b', to: 'module:a', evidenceCount: 1, counts: {} },
+      { from: 'module:a', to: 'module:b', evidenceCount: 1, counts: {} },
+      { from: 'module:self', to: 'module:self', evidenceCount: 1, counts: { file: 1 } },
+    ],
+  );
+
+  assert.deepEqual(positions['module:a'].roles, ['hub', 'cycle']);
+  assert.deepEqual(positions['module:a'].cycle, {
+    member: true,
+    size: 2,
+    moduleIds: ['module:a', 'module:b'],
+  });
+  assert.deepEqual(positions['module:b'].cycle, positions['module:a'].cycle);
+  assert.deepEqual(positions['module:c'].roles, ['entry', 'leaf']);
+  assert.deepEqual(positions['module:self'].roles, ['hub', 'cycle']);
+  assert.deepEqual(positions['module:self'].cycle, {
+    member: true,
+    size: 1,
+    moduleIds: ['module:self'],
+  });
+});
+
+test('module position output is stable for reordered nodes and edges and ignores unknown endpoints', () => {
+  const edges = [
+    { from: 'module:a', to: 'module:b', evidenceCount: 2, counts: { file: 2 } },
+    { from: 'module:b', to: 'module:c', evidenceCount: 1, counts: { manifest: 1 } },
+    { from: 'module:unknown', to: 'module:a', evidenceCount: 99, counts: { file: 99 } },
+  ];
+  const first = analyzeModulePositions(['module:a', 'module:b', 'module:c'], edges);
+  const second = analyzeModulePositions(['module:c', 'module:a', 'module:b'], [...edges].reverse());
+
+  assert.equal(JSON.stringify(first), JSON.stringify(second));
+  assert.deepEqual(analyzeModulePositions([], edges), {});
 });

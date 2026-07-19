@@ -35,7 +35,7 @@ export async function readPreparedLocalFile(fingerprint, filePath, options = {})
   const maxFileBytes = options.maxFileBytes || DEFAULT_MAX_FILE_BYTES;
   if (!(bytes instanceof Uint8Array) || bytes.length > maxFileBytes || looksBinary(bytes)) return null;
   const content = decoder.decode(bytes);
-  project.contents.set(filePath, content);
+  if (options.cache !== false) project.contents.set(filePath, content);
   return content;
 }
 

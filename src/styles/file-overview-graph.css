@@ -724,9 +724,9 @@
 
 /* Local workspace: restrained, content-first dependency map. */
 .file-overview-graph {
-  background: #111;
-  border-color: #2b2b2b;
-  border-radius: 12px;
+  background: var(--graph-bg, #111);
+  border-color: var(--graph-border, #2b2b2b);
+  border-radius: var(--graph-shell-radius, 12px);
 }
 
 .file-overview-graph.maximized {
@@ -737,8 +737,8 @@
 
 .fog-header,
 .fog-toolbar {
-  background: #151515;
-  border-color: #2a2a2a;
+  background: var(--graph-panel, #151515);
+  border-color: var(--graph-border, #2a2a2a);
 }
 
 .fog-header h3,
@@ -762,14 +762,14 @@
 
 .fog-workspace.details-collapsed { grid-template-columns: minmax(0, 1fr) 42px; }
 .fog-canvas {
-  background-color: #101010;
+  background-color: var(--graph-bg, #101010);
   background-image:
     linear-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.025) 1px, transparent 1px);
-  background-size: 32px 32px;
+  background-size: var(--graph-grid-size, 32px) var(--graph-grid-size, 32px);
 }
 
-.fog-detail-panel { background: #161616; border-color: #2b2b2b; }
+.fog-detail-panel { background: var(--graph-panel, #161616); border-color: var(--graph-border, #2b2b2b); }
 .fog-detail-resizer {
   position: absolute;
   z-index: 8;

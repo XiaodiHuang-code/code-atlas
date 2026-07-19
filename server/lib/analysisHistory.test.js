@@ -42,3 +42,10 @@ test('legacy analyses without a timestamp are not mislabeled as newly generated'
   const [legacy] = normalizeAnalysisHistory([], { summary: 'old result' }, { id: 'old' });
   assert.equal(legacy.createdAt, '');
 });
+
+test('legacy history records receive stable ids across repeated normalization', () => {
+  const history = [{ summary: 'raw legacy result' }, { analysis: { summary: 'wrapped legacy result' } }];
+  const first = normalizeAnalysisHistory(history).map((record) => record.id);
+  const second = normalizeAnalysisHistory(history).map((record) => record.id);
+  assert.deepEqual(first, second);
+});

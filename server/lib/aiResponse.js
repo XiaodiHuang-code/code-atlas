@@ -10,8 +10,16 @@ export const STRICT_JSON_SYSTEM = '严格只输出合法 JSON，不要任何额�
 
 export const RETRY_NOTICE = '\n⚠️ 上次输出无法解析为 JSON，这次只输出合法 JSON，禁止任何解释或 markdown 围栏。\n';
 
-export function buildAICallOptions({ model, modelOverride, temperature = 0.7, maxTokens } = {}) {
-  return { model, modelOverride, temperature, maxTokens };
+export function buildAICallOptions({
+  model,
+  modelOverride,
+  temperature = 0.7,
+  maxTokens,
+  signal,
+  dataOnly = false,
+  codexWorkingDirectory,
+} = {}) {
+  return { model, modelOverride, temperature, maxTokens, signal, dataOnly, codexWorkingDirectory };
 }
 
 export async function requestAIResponse(messages, options = {}) {

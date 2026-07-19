@@ -54,6 +54,24 @@ test('Codex defaults to ChatGPT-authenticated HTTP transport and can opt into we
   assert.deepEqual(buildCodexClientOptions({ codexTransport: 'websocket' }), {});
 });
 
+test('data-only Codex calls disable local tools and use an isolated working directory', () => {
+  const client = buildCodexClientOptions({ codexTransport: 'http' }, { dataOnly: true });
+  assert.deepEqual(client.config.features, {
+    shell_tool: false,
+    unified_exec: false,
+    apps: false,
+    browser_use: false,
+    computer_use: false,
+  });
+  assert.deepEqual(client.config.mcp_servers, {});
+  const thread = buildCodexThreadOptions({ dataOnly: true, codexWorkingDirectory: '/tmp/isolated-analysis' }, {
+    codexWorkingDirectory: '/real/workspace',
+    reasoningEffort: 'low',
+  });
+  assert.equal(thread.workingDirectory, '/tmp/isolated-analysis');
+  assert.equal(thread.webSearchMode, 'disabled');
+});
+
 async function* streamEvents(...events) {
   for (const event of events) yield event;
 }
@@ -83,4 +101,12 @@ test('Codex stream requires turn.completed before DONE', async () => {
     { type: 'item.completed', item: { type: 'agent_message', text: 'partial' } },
   ), { codexTimeoutMs: 1000 });
   await assert.rejects(interrupted.text(), /未收到完成事件/);
+});
+
+test('data-only Codex streams reject tool activity as soon as an item starts', async () => {
+  const response = codexStreamResponse(streamEvents(
+    { type: 'item.started', item: { type: 'command_execution', command: 'pwd' } },
+    { type: 'turn.completed', usage: { input_tokens: 2, output_tokens: 1 } },
+  ), { codexTimeoutMs: 1000 }, { dataOnly: true });
+  await assert.rejects(response.text(), /不允许调用工具: command_execution/);
 });

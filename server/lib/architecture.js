@@ -25,6 +25,8 @@ const FALLBACK_CONTAINER_DIRS = new Set([
 const MAX_EDGE_EVIDENCE = 24;
 const MAX_COVERAGE_SAMPLE = 24;
 
+const EMPTY_EVIDENCE_COUNTS = Object.freeze({ manifest: 0, file: 0, workspaceImport: 0 });
+
 function compareText(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
 }
@@ -256,6 +258,165 @@ function edgeId(from, to) {
   return `module-edge:${encodeURIComponent(from)}:${encodeURIComponent(to)}`;
 }
 
+function numericCount(value) {
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function sumEvidenceCounts(left, right) {
+  return {
+    manifest: numericCount(left?.manifest) + numericCount(right?.manifest),
+    file: numericCount(left?.file) + numericCount(right?.file),
+    workspaceImport: numericCount(left?.workspaceImport) + numericCount(right?.workspaceImport),
+  };
+}
+
+function stronglyConnectedComponents(moduleIds, outgoingByModule) {
+  const visited = new Set();
+  const finishOrder = [];
+
+  for (const start of moduleIds) {
+    if (visited.has(start)) continue;
+    visited.add(start);
+    const stack = [{ id: start, nextIndex: 0 }];
+    while (stack.length) {
+      const frame = stack[stack.length - 1];
+      const neighbors = outgoingByModule.get(frame.id) || [];
+      if (frame.nextIndex < neighbors.length) {
+        const neighbor = neighbors[frame.nextIndex];
+        frame.nextIndex += 1;
+        if (!visited.has(neighbor)) {
+          visited.add(neighbor);
+          stack.push({ id: neighbor, nextIndex: 0 });
+        }
+      } else {
+        finishOrder.push(frame.id);
+        stack.pop();
+      }
+    }
+  }
+
+  const incomingByModule = new Map(moduleIds.map((id) => [id, []]));
+  for (const [from, targets] of outgoingByModule) {
+    for (const to of targets) incomingByModule.get(to)?.push(from);
+  }
+  for (const neighbors of incomingByModule.values()) neighbors.sort(compareText);
+
+  const assigned = new Set();
+  const components = [];
+  for (let index = finishOrder.length - 1; index >= 0; index -= 1) {
+    const start = finishOrder[index];
+    if (assigned.has(start)) continue;
+    assigned.add(start);
+    const component = [];
+    const stack = [start];
+    while (stack.length) {
+      const current = stack.pop();
+      component.push(current);
+      const neighbors = incomingByModule.get(current) || [];
+      for (let neighborIndex = neighbors.length - 1; neighborIndex >= 0; neighborIndex -= 1) {
+        const neighbor = neighbors[neighborIndex];
+        if (assigned.has(neighbor)) continue;
+        assigned.add(neighbor);
+        stack.push(neighbor);
+      }
+    }
+    components.push(component.sort(compareText));
+  }
+  return components;
+}
+
+/**
+ * Describe each module's deterministic position in the directed module graph.
+ * Roles are structural facts: entry has no incoming edge, foundation has no
+ * outgoing edge, hub connects both directions, leaf is an entry/foundation
+ * endpoint with one neighbor, and cycle belongs to a strongly connected
+ * component (or a self-loop).
+ */
+export function analyzeModulePositions(rawModuleIds = [], rawModuleEdges = []) {
+  const moduleIds = uniqueSorted(Array.isArray(rawModuleIds) ? rawModuleIds : []);
+  const moduleSet = new Set(moduleIds);
+  const incomingSets = new Map(moduleIds.map((id) => [id, new Set()]));
+  const outgoingSets = new Map(moduleIds.map((id) => [id, new Set()]));
+  const incomingEvidence = new Map(moduleIds.map((id) => [id, 0]));
+  const outgoingEvidence = new Map(moduleIds.map((id) => [id, 0]));
+  const incomingCounts = new Map(moduleIds.map((id) => [id, EMPTY_EVIDENCE_COUNTS]));
+  const outgoingCounts = new Map(moduleIds.map((id) => [id, EMPTY_EVIDENCE_COUNTS]));
+  const selfLoops = new Set();
+  const edges = (Array.isArray(rawModuleEdges) ? rawModuleEdges : [])
+    .filter((edge) => edge && moduleSet.has(edge.from) && moduleSet.has(edge.to))
+    .sort((left, right) => compareText(left.from, right.from) || compareText(left.to, right.to));
+
+  for (const edge of edges) {
+    incomingSets.get(edge.to).add(edge.from);
+    outgoingSets.get(edge.from).add(edge.to);
+    if (edge.from === edge.to) selfLoops.add(edge.from);
+    const evidenceCount = numericCount(edge.evidenceCount);
+    incomingEvidence.set(edge.to, incomingEvidence.get(edge.to) + evidenceCount);
+    outgoingEvidence.set(edge.from, outgoingEvidence.get(edge.from) + evidenceCount);
+    incomingCounts.set(edge.to, sumEvidenceCounts(incomingCounts.get(edge.to), edge.counts));
+    outgoingCounts.set(edge.from, sumEvidenceCounts(outgoingCounts.get(edge.from), edge.counts));
+  }
+
+  const outgoingByModule = new Map(moduleIds.map((id) => [id, [...outgoingSets.get(id)].sort(compareText)]));
+  const cycleByModule = new Map();
+  for (const component of stronglyConnectedComponents(moduleIds, outgoingByModule)) {
+    const cyclic = component.length > 1 || selfLoops.has(component[0]);
+    if (!cyclic) continue;
+    for (const id of component) cycleByModule.set(id, component);
+  }
+
+  const result = {};
+  for (const id of moduleIds) {
+    const incomingModuleIds = [...incomingSets.get(id)].sort(compareText);
+    const outgoingModuleIds = [...outgoingSets.get(id)].sort(compareText);
+    const inDegree = incomingModuleIds.length;
+    const outDegree = outgoingModuleIds.length;
+    const totalDegree = new Set([...incomingModuleIds, ...outgoingModuleIds]).size;
+    let primaryRole = 'hub';
+    if (inDegree === 0 && outDegree === 0) primaryRole = 'isolated';
+    else if (inDegree === 0) primaryRole = 'entry';
+    else if (outDegree === 0) primaryRole = 'foundation';
+    const roles = [primaryRole];
+    if ((primaryRole === 'entry' || primaryRole === 'foundation') && totalDegree === 1) roles.push('leaf');
+    const cycleMembers = cycleByModule.get(id) || [];
+    if (cycleMembers.length) roles.push('cycle');
+
+    const incomingEvidenceCounts = incomingCounts.get(id);
+    const outgoingEvidenceCounts = outgoingCounts.get(id);
+    const totalEvidenceCounts = sumEvidenceCounts(incomingEvidenceCounts, outgoingEvidenceCounts);
+    const incomingReferenceEvidenceCount = incomingEvidenceCounts.file + incomingEvidenceCounts.workspaceImport;
+    const outgoingReferenceEvidenceCount = outgoingEvidenceCounts.file + outgoingEvidenceCounts.workspaceImport;
+    result[id] = {
+      primaryRole,
+      roles,
+      inDegree,
+      outDegree,
+      totalDegree,
+      incomingModuleIds,
+      outgoingModuleIds,
+      incomingEvidenceCount: incomingEvidence.get(id),
+      outgoingEvidenceCount: outgoingEvidence.get(id),
+      totalEvidenceCount: incomingEvidence.get(id) + outgoingEvidence.get(id),
+      referenceEvidenceCount: {
+        incoming: incomingReferenceEvidenceCount,
+        outgoing: outgoingReferenceEvidenceCount,
+        total: incomingReferenceEvidenceCount + outgoingReferenceEvidenceCount,
+      },
+      evidenceCounts: {
+        incoming: incomingEvidenceCounts,
+        outgoing: outgoingEvidenceCounts,
+        total: totalEvidenceCounts,
+      },
+      cycle: {
+        member: cycleMembers.length > 0,
+        size: cycleMembers.length,
+        moduleIds: cycleMembers,
+      },
+    };
+  }
+  return result;
+}
+
 function addEdgeEvidence(edgeMap, from, to, type, confidence, evidence) {
   if (!from || !to || from === to) return;
   const key = edgeKey(from, to);
@@ -333,7 +494,7 @@ function normalizedArrayRecord(record = {}, { pathValues = false } = {}) {
   return Object.fromEntries(entries);
 }
 
-function finalModule(module, files, sourceSet, analyzedSourceSet, internalEdges, edgeList, externalList, unresolvedImports) {
+function finalModule(module, files, sourceSet, analyzedSourceSet, internalEdges, edgeList, externalList, unresolvedImports, position) {
   const moduleFiles = files.filter((filePath) => module.id === filePath.moduleId).map((item) => item.path);
   const outgoing = edgeList.filter((edge) => edge.from === module.id);
   const incoming = edgeList.filter((edge) => edge.to === module.id);
@@ -350,6 +511,7 @@ function finalModule(module, files, sourceSet, analyzedSourceSet, internalEdges,
     boundary: module.boundary,
     publicApi: module.publicApi,
     entrypoints: module.entrypoints,
+    position,
     files: moduleFiles,
     externalDependencies: externalList
       .filter((entry) => entry.moduleId === module.id)
@@ -510,6 +672,7 @@ export function buildArchitectureIndex(allFiles = [], codeFiles = [], dependency
   const analyzedSourceSet = new Set(graphFiles.filter((filePath) => contentByPath.has(filePath)));
   const externalList = [...externalMap.values()].sort((left, right) => compareText(left.moduleId, right.moduleId) || compareText(left.name, right.name));
   const unresolvedImports = normalizedArrayRecord(dependencyGraph?.unresolvedImports);
+  const modulePositions = analyzeModulePositions(modules.map((module) => module.id), moduleEdges);
   const finalModules = modules.map((module) => finalModule(
     module,
     fileAssignments,
@@ -519,6 +682,7 @@ export function buildArchitectureIndex(allFiles = [], codeFiles = [], dependency
     moduleEdges,
     externalList,
     unresolvedImports,
+    modulePositions[module.id],
   ));
 
   const parsedManifestCount = [...manifestParse.values()].filter((item) => item.status === 'parsed').length;

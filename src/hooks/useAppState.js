@@ -52,6 +52,9 @@ export function useAppState() {
   const [showArchitectureOverview, setShowArchitectureOverview] = useState(false);
   const [architectureModuleView, setArchitectureModuleView] = useState(null);
   const [architectureModuleLoading, setArchitectureModuleLoading] = useState(null);
+  const [architectureModuleAnalyses, setArchitectureModuleAnalyses] = useState({});
+  const [architectureModuleAnalysisLoading, setArchitectureModuleAnalysisLoading] = useState({});
+  const [architectureModuleAnalysisErrors, setArchitectureModuleAnalysisErrors] = useState({});
 
   const [fileOverviewData, setFileOverviewData] = useState(null);
   const [showDependencyGraph, setShowDependencyGraph] = useState(false);
@@ -115,6 +118,9 @@ export function useAppState() {
     showArchitectureOverview, setShowArchitectureOverview,
     architectureModuleView, setArchitectureModuleView,
     architectureModuleLoading, setArchitectureModuleLoading,
+    architectureModuleAnalyses, setArchitectureModuleAnalyses,
+    architectureModuleAnalysisLoading, setArchitectureModuleAnalysisLoading,
+    architectureModuleAnalysisErrors, setArchitectureModuleAnalysisErrors,
     fileOverviewData, setFileOverviewData, showDependencyGraph, setShowDependencyGraph,
     sidebarWidth, setSidebarWidth, chatWidth, setChatWidth,
     showChat, setShowChat, chatHistories, setChatHistories,

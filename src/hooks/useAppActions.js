@@ -2,12 +2,17 @@ import { useEffect, useCallback, useRef } from 'react';
 import {
   searchGitHubProjects, getTrendingGitHubProjects, getFileContent, explainFile, chatAboutCode,
   parsePythonDependencies, getDependencyGraph, getFileOverviewDescriptions, analyzeLocalProject, analyzeLocalModule,
-  reviewCode, replyToReview,
+  explainArchitectureModule, reviewCode, replyToReview,
 } from '../api';
 import { generateCallTree, isSymbolSource } from '../../shared/analysis/symbolGraph.js';
 import { prepareLocalDirectory, prepareLocalZip } from '../lib/localProject';
 import { readPreparedLocalFile, readPreparedLocalFiles } from '../lib/localProjectSourceRegistry';
-import { effectiveProjectMode, projectArchitectureIndex, scopeDependencyGraph } from '../lib/architectureView';
+import {
+  effectiveProjectMode,
+  projectArchitectureIndex,
+  scopeDependencyGraph,
+  selectModuleAnalysisPaths,
+} from '../lib/architectureView';
 import { getProjectCache, localProjectCacheKey, projectCacheKeyForRepo, saveProjectCache } from '../lib/projectCache';
 import { createProjectLoader } from './useProjectLoader';
 import { useI18n } from '../i18n';
@@ -16,7 +21,7 @@ import {
   migrateLegacyAnalysisCache,
   storeAnalysisForLanguage,
 } from '../lib/fileAnalysisCache';
-import { appendAnalysisHistory } from '../lib/analysisHistory';
+import { appendAnalysisHistory, createAnalysisRecord } from '../lib/analysisHistory';
 import {
   appendReviewMessage,
   createManualReviewThread,
@@ -63,6 +68,10 @@ export function useAppActions(s) {
   const dependencyRequestSequenceRef = useRef(0);
   const callTreeRequestSequenceRef = useRef(0);
   const projectLoadRequestSequenceRef = useRef(0);
+  const architectureAnalysisEpochRef = useRef(0);
+  const architectureAnalysisSequenceRef = useRef(new Map());
+  const architectureAnalysisAbortRef = useRef(new Map());
+  const architectureAnalysisBatchRef = useRef(null);
   const reviewOperationRef = useRef(null);
   const batchAbortRef = useRef(null);
   const projectKeyRef = useRef(s.projectCacheKey);
@@ -75,6 +84,17 @@ export function useAppActions(s) {
   fileContentsRef.current = s.fileContents;
   reviewThreadsRef.current = s.reviewThreadsByFile;
   reviewSessionsRef.current = s.reviewSessions;
+
+  const cancelArchitectureAnalysis = useCallback(() => {
+    architectureAnalysisEpochRef.current += 1;
+    if (architectureAnalysisBatchRef.current) architectureAnalysisBatchRef.current.cancelled = true;
+    architectureAnalysisBatchRef.current = null;
+    architectureAnalysisAbortRef.current.forEach((controller) => controller.abort('architecture-closed'));
+    architectureAnalysisAbortRef.current.clear();
+    architectureAnalysisSequenceRef.current.clear();
+    s.setArchitectureModuleAnalysisLoading({});
+  }, []);
+
   // ---- 引导步骤定义 ----
   const tourSteps = [
     { ref: s.sidebarRef, title: t('tourFilesTitle'), desc: t('tourFilesDesc'), position: 'right' },
@@ -93,6 +113,7 @@ export function useAppActions(s) {
     dependencyRequestSequenceRef.current += 1;
     callTreeRequestSequenceRef.current += 1;
     projectLoadRequestSequenceRef.current += 1;
+    cancelArchitectureAnalysis();
     reviewOperationRef.current = null;
     s.setProjectCacheKey(null);
     s.setCodeFiles([]);
@@ -129,11 +150,14 @@ export function useAppActions(s) {
     s.setShowArchitectureOverview(false);
     s.setArchitectureModuleView(null);
     s.setArchitectureModuleLoading(null);
+    s.setArchitectureModuleAnalyses({});
+    s.setArchitectureModuleAnalysisLoading({});
+    s.setArchitectureModuleAnalysisErrors({});
     s.architectureAutoOpenedRef.current = false;
     s.setFileOverviewData(null);
     s.setShowDependencyGraph(false);
     s.setLocalImportStatus('idle');
-  }, []);
+  }, [cancelArchitectureAnalysis]);
 
   const loadTrending = useCallback(async (randomize = false) => {
     if (s.trendingLoading || (!randomize && s.trendingMode === 'weekly' && s.trendingRepos.length)) return;
@@ -699,6 +723,7 @@ export function useAppActions(s) {
         .sort((left, right) => Date.parse(right.createdAt || 0) - Date.parse(left.createdAt || 0))[0]?.id || null,
     );
     s.setFileExplanations(snapshot.fileExplanations || {});
+    s.setArchitectureModuleAnalyses(snapshot.architectureModuleAnalyses || {});
     const restoredMode = effectiveProjectMode(cachedArchitectureIndex, requestedPreference);
     const cachedCallTree = snapshot.callTreeData?.scope?.type === 'module' ? null : snapshot.callTreeData;
     s.setCallTreeData(restoredMode === 'architecture' ? null : (cachedCallTree || null));
@@ -824,7 +849,7 @@ export function useAppActions(s) {
         source: s.selectedRepo.isLocal ? 'local' : 'github',
         fileCount: s.repoData.allFiles?.length || 0,
         snapshot: {
-          snapshotSchemaVersion: 2,
+          snapshotSchemaVersion: 3,
           selectedRepo: s.selectedRepo,
           repoData: s.repoData,
           codeFiles: s.codeFiles,
@@ -836,6 +861,7 @@ export function useAppActions(s) {
           reviewSummariesByFile: s.reviewSummariesByFile,
           reviewSessions: s.reviewSessions,
           fileExplanations: s.fileExplanations,
+          architectureModuleAnalyses: s.architectureModuleAnalyses,
           callTreeData: s.architectureModuleView || s.callTreeData?.scope?.type === 'module'
             ? null
             : s.callTreeData,
@@ -847,7 +873,8 @@ export function useAppActions(s) {
   }, [
     s.projectCacheKey, s.selectedRepo, s.loading, s.repoData, s.codeFiles, s.fileContents,
     s.fileOverviewData, s.chatHistories, s.reviewThreadsByFile, s.reviewSummariesByFile, s.reviewSessions,
-    s.fileExplanations, s.callTreeData, s.architectureModuleView, s.activeFileIndex,
+    s.fileExplanations, s.architectureModuleAnalyses,
+    s.callTreeData, s.architectureModuleView, s.activeFileIndex,
   ]);
 
   const handleReset = (keepSearchResults = false) => {
@@ -972,6 +999,7 @@ export function useAppActions(s) {
     s.setArchitectureModuleView({ module, data: initial, error: '' });
     s.setArchitectureModuleLoading(module.id);
     s.setCallTreeData(null);
+    cancelArchitectureAnalysis();
     s.setShowArchitectureOverview(false);
     s.setShowDependencyGraph(true);
 
@@ -1060,6 +1088,169 @@ export function useAppActions(s) {
     s.setArchitectureModuleView(null);
     s.setCallTreeData(null);
     s.setShowDependencyGraph(false);
+  };
+
+  const closeArchitectureOverview = () => {
+    cancelArchitectureAnalysis();
+    s.setShowArchitectureOverview(false);
+  };
+
+  const readArchitectureAnalysisSources = async (index, module, signal) => {
+    const paths = selectModuleAnalysisPaths(index, module, { maxFiles: 14 });
+    const owner = s.selectedRepo?.owner?.login || s.selectedRepo?.full_name?.split('/')[0];
+    const repository = s.selectedRepo?.name || s.selectedRepo?.full_name?.split('/')[1];
+    const loaded = await Promise.all(paths.map(async (path) => {
+      if (signal.aborted) return null;
+      const cached = fileContentsRef.current[path];
+      if (typeof cached === 'string' && !/^(?:\/\/|#)\s*加载/.test(cached)) {
+        return { path, content: cached, cached: true };
+      }
+      try {
+        const content = s.selectedRepo?.isLocal
+          ? await readPreparedLocalFile(s.repoData?.localFingerprint, path, {
+            maxFileBytes: 320 * 1024,
+            cache: false,
+          })
+          : await getFileContent(owner, repository, path, s.repoData?.defaultBranch, signal);
+        return typeof content === 'string'
+          ? { path, content, cached: false }
+          : { path, error: '服务未返回文本内容' };
+      } catch (error) {
+        if (error?.name === 'AbortError') throw error;
+        return { path, error: error?.message || '读取失败' };
+      }
+    }));
+
+    const failures = loaded.filter((file) => file?.error);
+    if (failures.length) {
+      const examples = failures.slice(0, 3).map((file) => `${file.path}: ${file.error}`).join('；');
+      throw new Error(`无法读取 ${failures.length} 个模块分析文件${examples ? `（${examples}）` : ''}`);
+    }
+
+    const maxFileCharacters = 6_000;
+    const maxTotalCharacters = 60_000;
+    let totalCharacters = 0;
+    const sourceFiles = [];
+    for (const file of loaded.filter((item) => item && !item.error)) {
+      const remaining = maxTotalCharacters - totalCharacters;
+      if (remaining <= 0) break;
+      const content = file.content.slice(0, Math.min(maxFileCharacters, remaining));
+      if (!content && file.content) continue;
+      sourceFiles.push({ path: file.path, content });
+      totalCharacters += content.length;
+    }
+    return {
+      sourceFiles,
+    };
+  };
+
+  const analyzeArchitectureModuleOverview = async (module, options = {}) => {
+    const epoch = options.requestEpoch ?? architectureAnalysisEpochRef.current;
+    const projectKey = options.requestProjectKey ?? projectKeyRef.current;
+    if (architectureAnalysisEpochRef.current !== epoch || projectKeyRef.current !== projectKey || !projectKey) return null;
+    const index = projectArchitectureIndex(s.repoData, s.fileOverviewData);
+    const canonicalModule = index?.modules?.find((item) => item.id === module?.id);
+    if (!canonicalModule) return null;
+    const moduleId = canonicalModule.id;
+    const sequence = (architectureAnalysisSequenceRef.current.get(moduleId) || 0) + 1;
+    architectureAnalysisSequenceRef.current.set(moduleId, sequence);
+    architectureAnalysisAbortRef.current.get(moduleId)?.abort('superseded');
+    const controller = new AbortController();
+    architectureAnalysisAbortRef.current.set(moduleId, controller);
+    const isCurrentRequest = () => (
+      architectureAnalysisEpochRef.current === epoch
+      && architectureAnalysisSequenceRef.current.get(moduleId) === sequence
+      && projectKeyRef.current === projectKey
+      && !controller.signal.aborted
+    );
+
+    s.setArchitectureModuleAnalysisLoading((current) => ({ ...current, [moduleId]: true }));
+    s.setArchitectureModuleAnalysisErrors((current) => ({ ...current, [moduleId]: '' }));
+    try {
+      const { sourceFiles } = await readArchitectureAnalysisSources(
+        index,
+        canonicalModule,
+        controller.signal,
+      );
+      if (!isCurrentRequest()) return null;
+      const analysis = await explainArchitectureModule({
+        repoName: s.selectedRepo?.full_name || s.repoData?.repoName || s.selectedRepo?.name || '',
+        projectKey,
+        language,
+        module: canonicalModule,
+        modules: index.modules || [],
+        moduleEdges: index.moduleEdges || index.edges || [],
+        sourceFiles,
+        modelOverride: options.modelOverride || undefined,
+        force: options.force !== false,
+      }, { signal: controller.signal });
+      if (!isCurrentRequest()) return null;
+      const record = createAnalysisRecord(analysis, {
+        provider: analysis.analysisProvider || options.provider || 'unknown',
+        model: analysis.analysisModel || options.modelOverride || options.defaultModel || 'default',
+        createdAt: analysis.generatedAt,
+        cached: analysis.cached,
+      });
+      s.setArchitectureModuleAnalyses((current) => ({
+        ...current,
+        [moduleId]: appendAnalysisHistory(current[moduleId], record),
+      }));
+      return record;
+    } catch (error) {
+      if (!isCurrentRequest() || error?.name === 'AbortError') return null;
+      s.setArchitectureModuleAnalysisErrors((current) => ({
+        ...current,
+        [moduleId]: error.message || 'AI 模块架构解读失败',
+      }));
+      return null;
+    } finally {
+      if (isCurrentRequest()) {
+        s.setArchitectureModuleAnalysisLoading((current) => ({ ...current, [moduleId]: false }));
+        architectureAnalysisAbortRef.current.delete(moduleId);
+      }
+    }
+  };
+
+  const analyzeArchitectureModules = async (modules, options = {}) => {
+    if (architectureAnalysisBatchRef.current) return [];
+    const batch = {
+      cancelled: false,
+      epoch: architectureAnalysisEpochRef.current,
+      projectKey: projectKeyRef.current,
+    };
+    if (!batch.projectKey) return [];
+    architectureAnalysisBatchRef.current = batch;
+    const queue = [...new Map((modules || []).filter((module) => module?.id).map((module) => [module.id, module])).values()];
+    let cursor = 0;
+    let completed = 0;
+    const results = [];
+    const isCurrentBatch = () => (
+      architectureAnalysisBatchRef.current === batch
+      && !batch.cancelled
+      && architectureAnalysisEpochRef.current === batch.epoch
+      && projectKeyRef.current === batch.projectKey
+    );
+    const worker = async () => {
+      while (cursor < queue.length && isCurrentBatch()) {
+        const module = queue[cursor];
+        cursor += 1;
+        const record = await analyzeArchitectureModuleOverview(module, {
+          ...options,
+          requestEpoch: batch.epoch,
+          requestProjectKey: batch.projectKey,
+        });
+        if (!isCurrentBatch()) break;
+        results.push({ moduleId: module.id, record });
+        completed += 1;
+        options.onProgress?.({ completed, total: queue.length, moduleId: module.id, success: Boolean(record) });
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(2, queue.length) }, () => worker()));
+      return results;
+    } finally {
+      if (architectureAnalysisBatchRef.current === batch) architectureAnalysisBatchRef.current = null;
+    }
   };
 
   const saveFileOverviewAnalysis = (filePath, record, context = {}) => {
@@ -1631,7 +1822,8 @@ export function useAppActions(s) {
     // 搜索 & 项目
     handleSearch, handleSelectRepo, handleOpenCachedProject, handleImportLocal, handleReset,
     // 文件
-    handleFileClick, loadFileSource, openArchitectureModule, closeArchitectureModuleView,
+    handleFileClick, loadFileSource, openArchitectureModule, closeArchitectureModuleView, closeArchitectureOverview,
+    analyzeArchitectureModuleOverview, analyzeArchitectureModules,
     saveFileOverviewAnalysis, handleExplainFile, currentExplanation,
     // 聊天
     sendChat,

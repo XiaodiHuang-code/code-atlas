@@ -13,9 +13,10 @@ export function buildCodexThreadOptions(options, config) {
     sandboxMode: 'read-only',
     approvalPolicy: 'never',
     networkAccessEnabled: false,
-    workingDirectory: config.codexWorkingDirectory,
+    workingDirectory: options.codexWorkingDirectory || config.codexWorkingDirectory,
     skipGitRepoCheck: true,
     modelReasoningEffort: config.reasoningEffort || 'low',
+    webSearchMode: 'disabled',
   };
   // 只接受专门的单次解读覆盖；通用 options.model 不改变 Codex 会话配置。
   const model = options.modelOverride || config.codexModel;
@@ -37,11 +38,8 @@ function normalizedResult(content, usage) {
   };
 }
 
-export function buildCodexClientOptions(config) {
-  if (config.codexTransport === 'websocket') return {};
-  // 复用 OpenAI/ChatGPT 登录态，但关闭 Responses WebSocket。
-  // 这能避开部分网络环境中 WebSocket 连续重试数分钟后才降级 HTTP 的问题。
-  return {
+export function buildCodexClientOptions(config, options = {}) {
+  const result = config.codexTransport === 'websocket' ? {} : {
     config: {
       model_provider: 'openai_http',
       model_providers: {
@@ -54,15 +52,29 @@ export function buildCodexClientOptions(config) {
       },
     },
   };
+  if (!options.dataOnly) return result;
+  result.config = {
+    ...(result.config || {}),
+    features: {
+      shell_tool: false,
+      unified_exec: false,
+      apps: false,
+      browser_use: false,
+      computer_use: false,
+    },
+    mcp_servers: {},
+  };
+  return result;
 }
 
-function codexClient(config) {
+function codexClient(config, options) {
   // 不传 API Key：SDK 复用 `codex login` 保存的本机 ChatGPT/Codex 登录态。
-  return new Codex(buildCodexClientOptions(config));
+  return new Codex(buildCodexClientOptions(config, options));
 }
 
-function timeoutSignal(config) {
-  return AbortSignal.timeout(config.codexTimeoutMs || 180_000);
+function timeoutSignal(config, signal) {
+  const timeout = AbortSignal.timeout(config.codexTimeoutMs || 180_000);
+  return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
 function codexError(error, config) {
@@ -75,15 +87,19 @@ function codexError(error, config) {
 
 export async function callCodex(messages, options, config) {
   try {
-    const thread = codexClient(config).startThread(buildCodexThreadOptions(options, config));
-    const result = await thread.run(transcript(messages), { signal: timeoutSignal(config) });
+    const thread = codexClient(config, options).startThread(buildCodexThreadOptions(options, config));
+    const result = await thread.run(transcript(messages), { signal: timeoutSignal(config, options.signal) });
+    if (options.dataOnly) {
+      const toolItem = result.items?.find((item) => !['agent_message', 'reasoning'].includes(item.type));
+      if (toolItem) throw new Error(`数据解读会话不允许调用工具: ${toolItem.type}`);
+    }
     return normalizedResult(result.finalResponse, result.usage);
   } catch (error) {
     throw codexError(error, config);
   }
 }
 
-export function codexStreamResponse(events, config) {
+export function codexStreamResponse(events, config, options = {}) {
   const encoder = new TextEncoder();
 
   const body = new ReadableStream({
@@ -92,6 +108,12 @@ export function codexStreamResponse(events, config) {
       let completed = false;
       try {
         for await (const event of events) {
+          if (options.dataOnly
+            && event.type?.startsWith('item.')
+            && event.item
+            && !['agent_message', 'reasoning'].includes(event.item.type)) {
+            throw new Error(`数据解读会话不允许调用工具: ${event.item.type}`);
+          }
           if ((event.type === 'item.updated' || event.type === 'item.completed') && event.item?.type === 'agent_message') {
             const text = event.item.text || '';
             const delta = text.startsWith(emitted) ? text.slice(emitted.length) : text;
@@ -120,13 +142,13 @@ export function codexStreamResponse(events, config) {
 }
 
 export async function callCodexStream(messages, options, config) {
-  const signal = timeoutSignal(config);
-  const thread = codexClient(config).startThread(buildCodexThreadOptions(options, config));
+  const signal = timeoutSignal(config, options.signal);
+  const thread = codexClient(config, options).startThread(buildCodexThreadOptions(options, config));
   let events;
   try {
     ({ events } = await thread.runStreamed(transcript(messages), { signal }));
   } catch (error) {
     throw codexError(error, config);
   }
-  return codexStreamResponse(events, config);
+  return codexStreamResponse(events, config, options);
 }

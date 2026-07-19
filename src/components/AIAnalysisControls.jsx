@@ -23,12 +23,13 @@ export default function AIAnalysisControls({
   onHistoryChange,
   onAnalyze,
   analyzing = false,
+  disabled = false,
   error = '',
 }) {
   const { t, language } = useI18n();
   const modelListId = useId();
   const modelOptions = catalog?.modelOptions || [];
-  const canAnalyze = !analyzing && Boolean(model || catalog?.provider === 'codex');
+  const canAnalyze = !analyzing && !disabled && Boolean(model || catalog?.provider === 'codex');
 
   return <div className="ai-analysis-version-controls">
     <div className="ai-analysis-version-row">
@@ -61,7 +62,7 @@ export default function AIAnalysisControls({
       </select>
     </label>}
 
-    {catalog?.error && <small className="ai-analysis-control-error">{catalog.error}</small>}
-    {error && <small className="ai-analysis-control-error">{error}</small>}
+    {catalog?.error && <small className="ai-analysis-control-error" role="alert">{catalog.error}</small>}
+    {error && <small className="ai-analysis-control-error" role="alert">{error}</small>}
   </div>;
 }

@@ -37,7 +37,10 @@ function normalize(result) {
 }
 
 export async function callOpenAI(messages, options, config) {
-  const result = await clientFor(config).responses.create(buildOpenAIRequest(messages, options, config));
+  const result = await clientFor(config).responses.create(
+    buildOpenAIRequest(messages, options, config),
+    options.signal ? { signal: options.signal } : undefined,
+  );
   return normalize(result);
 }
 
@@ -83,6 +86,9 @@ export function openAIStreamResponse(stream) {
 }
 
 export async function callOpenAIStream(messages, options, config) {
-  const stream = await clientFor(config).responses.create(buildOpenAIRequest(messages, options, config, true));
+  const stream = await clientFor(config).responses.create(
+    buildOpenAIRequest(messages, options, config, true),
+    options.signal ? { signal: options.signal } : undefined,
+  );
   return openAIStreamResponse(stream);
 }

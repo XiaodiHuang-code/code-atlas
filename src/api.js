@@ -95,6 +95,18 @@ export async function analyzeLocalModule(project) {
   return data;
 }
 
+export async function explainArchitectureModule(payload, { signal } = {}) {
+  const response = await fetch(`${API_BASE}/api/architecture/module/explain`, {
+    method: 'POST',
+    headers: jsonHeaders(),
+    body: JSON.stringify(payload),
+    signal,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.error) throw new Error(data.error || 'AI 模块架构解读失败');
+  return data;
+}
+
 export async function getFileContent(owner, repo, filePath, branch, signal) {
   const response = await fetch(`${API_BASE}/api/file/content?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(filePath)}&branch=${encodeURIComponent(branch)}`, { signal });
   const data = await response.json();

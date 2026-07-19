@@ -1124,3 +1124,318 @@ html[data-theme="light"] .architecture-open-module small {
     transition: none;
   }
 }
+
+/* Shared dependency-graph visual system. Architecture keeps its module semantics,
+   while matching the file graph's shell, canvas, controls, and detail behavior. */
+.architecture-overview.graph-surface {
+  --architecture-accent: var(--graph-accent);
+  --architecture-accent-soft: var(--graph-accent-soft);
+  --architecture-accent-border: color-mix(in srgb, var(--graph-accent) 42%, var(--graph-border));
+  grid-template-rows: 56px auto 52px minmax(0, 1fr);
+  color: var(--graph-text);
+  border-color: var(--graph-border);
+  border-radius: var(--graph-shell-radius);
+  background: var(--graph-bg);
+}
+
+.architecture-overview.graph-surface .architecture-overview-header {
+  display: flex;
+  grid-template-columns: none;
+  padding: 7px 12px;
+  border-color: var(--graph-border);
+  background: var(--graph-panel);
+}
+
+.architecture-overview-header .graph-header-title { flex: 1; }
+.architecture-overview-header .graph-header-actions { flex-wrap: nowrap; }
+
+.architecture-profile-metric {
+  min-width: 68px;
+  padding: 6px 8px;
+  border-color: var(--graph-border);
+  background: var(--graph-panel-2);
+}
+.architecture-profile-metric > svg { color: var(--graph-accent); }
+.architecture-profile-metric strong { color: var(--graph-text); font-size: 0.72rem; }
+.architecture-profile-metric small { color: var(--graph-muted); font-size: 0.6rem; }
+
+.architecture-batch-analyze {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  color: color-mix(in srgb, var(--graph-text) 78%, var(--graph-accent));
+  border: 1px solid color-mix(in srgb, var(--graph-accent) 45%, var(--graph-border));
+  border-radius: 7px;
+  background: var(--graph-accent-soft);
+  font-size: 0.67rem;
+  white-space: nowrap;
+}
+.architecture-batch-analyze:hover:not(:disabled) { background: color-mix(in srgb, var(--graph-accent) 22%, var(--graph-panel)); }
+
+.architecture-overview-context,
+.architecture-toolbar,
+.architecture-module-index > header,
+.architecture-graph-header {
+  border-color: var(--graph-border);
+  background: var(--graph-panel);
+}
+.architecture-overview-context { min-height: 36px; padding-block: 7px; }
+.architecture-breadcrumb { color: var(--graph-muted); font-size: 0.67rem; }
+.architecture-coverage-warning { color: var(--graph-cycle); font-size: 0.66rem; }
+
+.architecture-toolbar {
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px;
+  background: var(--graph-panel-2);
+}
+.architecture-search,
+.architecture-select-wrap select {
+  height: 34px;
+  color: var(--graph-text);
+  border-color: var(--graph-border);
+  background: var(--graph-panel);
+  font-size: 0.68rem;
+}
+.architecture-search:focus-within,
+.architecture-select-wrap select:focus-visible { border-color: var(--graph-accent); box-shadow: 0 0 0 2px var(--graph-accent-soft); }
+.architecture-focus-pill {
+  min-width: 0;
+  max-width: 190px;
+  min-height: 30px;
+  overflow: hidden;
+  padding: 0 9px;
+  color: var(--graph-text);
+  border: 1px solid color-mix(in srgb, var(--graph-accent) 42%, var(--graph-border));
+  border-radius: 999px;
+  background: var(--graph-accent-soft);
+  font-size: 0.65rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.architecture-toolbar-count { color: var(--graph-muted); font-size: 0.65rem; }
+
+.architecture-workspace {
+  position: relative;
+  grid-template-columns: 218px minmax(0, 1fr) var(--architecture-detail-width, 360px);
+  background: var(--graph-bg);
+}
+.architecture-workspace.details-collapsed { grid-template-columns: 218px minmax(0, 1fr) 42px; }
+.architecture-module-index,
+.architecture-detail-panel { background: var(--graph-panel); }
+.architecture-module-index { border-color: var(--graph-border); }
+.architecture-module-index > header span { color: var(--graph-text); font-size: 0.68rem; }
+.architecture-module-index > header small { color: var(--graph-muted); font-size: 0.6rem; }
+.architecture-module-list > button { min-height: 46px; color: var(--graph-text); border-radius: 8px; }
+.architecture-module-list > button:hover { border-color: var(--graph-border); background: var(--graph-panel-2); }
+.architecture-module-list > button.active { border-color: var(--graph-accent); background: var(--graph-accent-soft); }
+.architecture-module-list > button strong { display: flex; align-items: center; gap: 5px; font-size: 0.68rem; }
+.architecture-module-list > button small { color: var(--graph-muted); font-size: 0.6rem; }
+.architecture-list-ai {
+  padding: 1px 4px;
+  color: color-mix(in srgb, var(--graph-text) 64%, var(--graph-accent));
+  border: 1px solid color-mix(in srgb, var(--graph-accent) 44%, var(--graph-border));
+  border-radius: 4px;
+  background: var(--graph-accent-soft);
+  font: 600 0.48rem ui-monospace, monospace;
+}
+
+.architecture-graph-region { background: var(--graph-bg); }
+.architecture-graph-header { min-height: 44px; }
+.architecture-graph-header strong { color: var(--graph-text); font-size: 0.68rem; }
+.architecture-graph-header span { color: var(--graph-muted); font-size: 0.61rem; }
+.architecture-canvas-controls button,
+.architecture-icon-button {
+  width: 34px;
+  height: 34px;
+  color: var(--graph-muted);
+  border-color: var(--graph-border);
+  background: var(--graph-panel-2);
+}
+.architecture-canvas-controls button:hover,
+.architecture-icon-button:hover { color: var(--graph-text); border-color: var(--graph-muted); }
+.architecture-canvas-controls span { color: var(--graph-muted); font-size: 0.6rem; }
+.architecture-canvas {
+  background-color: var(--graph-bg);
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--graph-border) 55%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--graph-border) 55%, transparent) 1px, transparent 1px);
+  background-size: var(--graph-grid-size) var(--graph-grid-size);
+}
+
+.architecture-node-surface { fill: var(--graph-node-fill); stroke: var(--graph-node-stroke); }
+.architecture-node:hover .architecture-node-surface,
+.architecture-node:focus-visible .architecture-node-surface { fill: var(--graph-panel-2); stroke: var(--graph-text); }
+.architecture-node.selected .architecture-node-surface,
+.architecture-node.related .architecture-node-surface { fill: var(--graph-node-selected); stroke: var(--graph-accent); }
+.architecture-node.upstream .architecture-node-surface { stroke: var(--graph-upstream); }
+.architecture-node.downstream .architecture-node-surface { stroke: var(--graph-downstream); }
+.architecture-node-name { fill: var(--graph-text); font-size: 11px; }
+.architecture-node-meta { fill: var(--graph-muted); font-size: 9px; }
+.architecture-node-ai { fill: var(--graph-accent); stroke: var(--graph-panel); stroke-width: 2px; }
+.architecture-edge.active .architecture-edge-line { stroke: var(--graph-accent); }
+#architecture-arrow-active path { fill: var(--graph-accent); }
+.architecture-edge-hit:focus-visible { stroke: color-mix(in srgb, var(--graph-accent) 32%, transparent); }
+
+.architecture-detail-resizer {
+  position: absolute;
+  z-index: 8;
+  top: 0;
+  right: calc(var(--architecture-detail-width, 360px) - 6px);
+  bottom: 0;
+  width: 12px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  cursor: col-resize;
+  touch-action: none;
+}
+.architecture-detail-resizer::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  background: transparent;
+  content: '';
+}
+.architecture-detail-resizer:hover::before,
+.architecture-detail-resizer:focus-visible::before,
+body.resizing-graph-detail .architecture-detail-resizer::before { background: var(--graph-accent); }
+.architecture-detail-panel { border-color: var(--graph-border); background: var(--graph-panel); }
+.architecture-detail-panel.collapsed { padding: 0; overflow: hidden; }
+.architecture-detail-expand {
+  width: 100%;
+  height: 100%;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 0;
+  color: var(--graph-muted);
+  border: 0;
+  background: transparent;
+}
+.architecture-detail-expand:hover { color: var(--graph-text); background: var(--graph-panel-2); }
+.architecture-detail-expand svg { transform: rotate(180deg); }
+.architecture-detail-expand span { writing-mode: vertical-rl; font-size: 0.67rem; letter-spacing: 0.12em; }
+.architecture-detail-header { position: relative; border-color: var(--graph-border); }
+.architecture-collapse-details {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--graph-muted);
+  border: 1px solid var(--graph-border);
+  border-radius: 6px;
+  background: transparent;
+}
+.architecture-collapse-details:hover { color: var(--graph-text); background: var(--graph-panel-2); }
+.architecture-detail-header > span,
+.architecture-detail-header h2 svg,
+.architecture-detail-section h3 svg { color: var(--graph-accent); }
+.architecture-detail-header h2 { padding-right: 34px; color: var(--graph-text); font-size: 0.96rem; }
+.architecture-detail-header > p { color: var(--graph-muted); font-size: 0.65rem; }
+.architecture-kind-badge { color: var(--graph-text); font-size: 0.61rem; }
+.architecture-module-facts { border-color: var(--graph-border); background: var(--graph-panel-2); }
+.architecture-module-facts strong { color: var(--graph-text); font-size: 0.75rem; }
+.architecture-module-facts small { color: var(--graph-muted); font-size: 0.58rem; }
+.architecture-detail-section h3 { color: color-mix(in srgb, var(--graph-text) 72%, var(--graph-muted)); font-size: 0.66rem; }
+.architecture-detail-list li { color: color-mix(in srgb, var(--graph-text) 78%, var(--graph-muted)); border-color: var(--graph-border); background: var(--graph-panel-2); font-size: 0.64rem; }
+.architecture-detail-list.monospace li { font-size: 0.61rem; }
+.architecture-detail-empty,
+.architecture-responsibility > p { font-size: 0.64rem; }
+
+.architecture-position {
+  padding: 11px;
+  border: 1px solid var(--graph-border);
+  border-radius: 9px;
+  background: var(--graph-panel-2);
+}
+.architecture-role-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.architecture-role-chips span {
+  padding: 3px 7px;
+  color: var(--graph-text);
+  border: 1px solid var(--graph-border);
+  border-radius: 999px;
+  background: var(--graph-bg);
+  font-size: 0.6rem;
+}
+.architecture-role-chips span.entry { border-color: color-mix(in srgb, var(--graph-upstream) 55%, var(--graph-border)); }
+.architecture-role-chips span.foundation { border-color: color-mix(in srgb, var(--graph-downstream) 55%, var(--graph-border)); }
+.architecture-role-chips span.cycle { color: var(--graph-cycle); border-color: color-mix(in srgb, var(--graph-cycle) 55%, var(--graph-border)); }
+.architecture-position > p { margin: 8px 0 0; color: var(--graph-muted); font-size: 0.62rem; }
+
+.architecture-module-ai {
+  padding: 12px;
+  border: 1px solid var(--graph-border);
+  border-radius: 10px;
+  background: var(--graph-panel-2);
+}
+.architecture-ai-empty { margin: 0; color: var(--graph-muted); font-size: 0.65rem; line-height: 1.55; }
+.architecture-ai-role {
+  display: inline-flex;
+  padding: 3px 7px;
+  color: color-mix(in srgb, var(--graph-text) 65%, var(--graph-accent));
+  border-radius: 6px;
+  background: var(--graph-accent-soft);
+  font-size: 0.65rem;
+}
+.architecture-ai-responsibility { margin: 9px 0 0; color: var(--graph-text); font-size: 0.68rem; line-height: 1.6; }
+.architecture-ai-position { display: grid; gap: 4px; margin-top: 10px; }
+.architecture-ai-position strong { color: var(--graph-muted); font-size: 0.62rem; }
+.architecture-ai-position span { color: color-mix(in srgb, var(--graph-text) 82%, var(--graph-muted)); font-size: 0.66rem; line-height: 1.5; }
+.architecture-module-ai .architecture-detail-section { margin-top: 13px; }
+.architecture-module-ai .ai-analysis-version-controls { border-color: var(--graph-border); }
+
+html[data-theme="light"] .architecture-overview.graph-surface { box-shadow: 0 30px 90px rgba(52, 58, 50, 0.2); }
+html[data-theme="light"] .architecture-canvas { background-color: var(--graph-bg); }
+html[data-theme="light"] .architecture-node-surface { fill: var(--graph-node-fill); }
+html[data-theme="light"] .architecture-node:hover .architecture-node-surface,
+html[data-theme="light"] .architecture-node:focus-visible .architecture-node-surface { fill: var(--graph-panel-2); }
+html[data-theme="light"] .architecture-node.selected .architecture-node-surface,
+html[data-theme="light"] .architecture-node.related .architecture-node-surface { fill: var(--graph-node-selected); }
+
+@media (max-width: 1220px) {
+  .architecture-workspace { grid-template-columns: 190px minmax(0, 1fr) var(--architecture-detail-width, 330px); }
+  .architecture-workspace.details-collapsed { grid-template-columns: 190px minmax(0, 1fr) 42px; }
+  .architecture-profile-metric:nth-child(-n + 2) { display: none; }
+}
+
+@media (max-width: 980px) {
+  .architecture-overview.graph-surface { grid-template-rows: 56px auto auto minmax(0, 1fr); }
+  .architecture-overview-header .architecture-profile-metrics { display: none; }
+  .architecture-workspace,
+  .architecture-workspace.details-collapsed { grid-template-columns: minmax(0, 1fr) var(--architecture-detail-width, 300px); }
+  .architecture-module-index { display: none; }
+  .architecture-detail-resizer { display: none; }
+}
+
+@media (max-width: 720px) {
+  .architecture-overview.graph-surface { height: 100dvh; grid-template-rows: 58px auto auto minmax(0, 1fr); border-radius: 0; }
+  .architecture-overview-header .graph-header-actions { gap: 5px; }
+  .architecture-batch-analyze { width: 40px; min-width: 40px; height: 40px; padding: 0; justify-content: center; }
+  .architecture-batch-analyze span { display: none; }
+  .architecture-toolbar .graph-trace-toggle { width: 100%; order: 3; }
+  .architecture-focus-pill { order: 4; max-width: calc(100% - 80px); }
+  .architecture-workspace,
+  .architecture-workspace.details-collapsed { display: block; overflow-y: auto; }
+  .architecture-graph-region { height: min(58vh, 520px); }
+  .architecture-canvas { touch-action: pan-y; }
+  .architecture-detail-panel,
+  .architecture-detail-panel.collapsed { min-height: 420px; max-height: none; border-top: 1px solid var(--graph-border); border-left: 0; }
+  .architecture-detail-panel.collapsed { min-height: 46px; height: 46px; }
+  .architecture-detail-expand { min-height: 46px; flex-direction: row; justify-content: center; padding: 0; }
+  .architecture-detail-expand svg { transform: rotate(90deg); }
+  .architecture-detail-expand span { writing-mode: horizontal-tb; }
+  .architecture-collapse-details,
+  .architecture-canvas-controls button,
+  .architecture-icon-button { min-width: 40px; min-height: 40px; }
+}

@@ -2,6 +2,7 @@ import cors from 'cors';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createArchitectureRouter } from './routes/architecture.js';
 import chatRouter from './routes/chat.js';
 import configRouter from './routes/config.js';
 import dependenciesRouter from './routes/dependencies.js';
@@ -13,11 +14,12 @@ import searchRouter from './routes/search.js';
 
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ production = process.env.NODE_ENV === 'production', reviewService } = {}) {
+export function createApp({ production = process.env.NODE_ENV === 'production', reviewService, architectureService } = {}) {
   const app = express();
 
+  // This route owns its trust, concurrency, and body-size gates so they run before JSON parsing.
+  app.use('/api/architecture', createArchitectureRouter(architectureService));
   app.use(cors());
-  // 架构模式只上传一个受限模块或均衡样本；为 JSON 转义留出余量。
   app.use(express.json({ limit: '24mb' }));
 
   app.use('/api/search', searchRouter);

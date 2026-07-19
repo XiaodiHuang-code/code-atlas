@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { getFileOverviewDescriptions } from '../api';
 import GraphSearchBox from './GraphSearchBox';
 import AIAnalysisControls from './AIAnalysisControls';
+import { GraphTraceToggle } from './GraphSurface';
 import { rankGraphItems, searchText } from '../lib/graphSearch';
 import { createAnalysisRecord, normalizeAnalysisHistory } from '../lib/analysisHistory';
 import { useAIModelCatalog } from '../hooks/useAIModelCatalog';
@@ -617,7 +618,7 @@ export default function FileOverviewGraph({
   };
 
   return (
-    <div className={`file-overview-graph ${isMaximized ? 'maximized' : ''}`} ref={containerRef}>
+    <div className={`file-overview-graph graph-surface ${isMaximized ? 'maximized' : ''}`} ref={containerRef}>
       <div className="fog-header">
         <h3>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -670,10 +671,12 @@ export default function FileOverviewGraph({
         <select value={languageFilter} onChange={(event) => setLanguageFilter(event.target.value)}>
           <option value="all">{t('allLanguages')}</option>{languages.map((language) => <option key={language} value={language}>{language}</option>)}
         </select>
-        <div className="fog-trace-toggle">
-          <button className={traceMode === 'direct' ? 'active' : ''} onClick={() => setTraceMode('direct')}>{t('directRelations')}</button>
-          <button className={traceMode === 'transitive' ? 'active' : ''} onClick={() => setTraceMode('transitive')}>{t('fullChain')}</button>
-        </div>
+        <GraphTraceToggle
+          value={traceMode}
+          onChange={setTraceMode}
+          directLabel={t('directRelations')}
+          transitiveLabel={t('fullChain')}
+        />
         {selectedFile && <button className="fog-focus-pill" onClick={() => setSelectedFile(null)} title={t('clearTrace')}>{t('traceFile', { file: selectedFile.split('/').pop() })} ×</button>}
         {coverage && <span className="fog-coverage">{t('coverageLabel', { done: coverage.analyzed, total: coverage.total })}{stats?.truncated ? t('truncated') : ''}</span>}
       </div>

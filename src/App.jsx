@@ -356,8 +356,13 @@ function App() {
         <ArchitectureOverview
           architectureIndex={architectureIndex}
           repoName={s.selectedRepo?.full_name || s.repoData?.repoName || ''}
-          onClose={() => s.setShowArchitectureOverview(false)}
+          onClose={a.closeArchitectureOverview}
           onModuleOpen={a.openArchitectureModule}
+          onAnalyzeModule={a.analyzeArchitectureModuleOverview}
+          onAnalyzeModules={a.analyzeArchitectureModules}
+          moduleAnalyses={s.architectureModuleAnalyses}
+          moduleAnalysisLoading={s.architectureModuleAnalysisLoading}
+          moduleAnalysisErrors={s.architectureModuleAnalysisErrors}
         />
       )}
 

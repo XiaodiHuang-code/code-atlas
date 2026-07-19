@@ -25,6 +25,7 @@ async function request(messages, options, config, stream) {
     method: 'POST',
     headers: providerHeaders(config),
     body: JSON.stringify(buildCompatibleRequest(messages, options, config, stream)),
+    signal: options.signal,
   });
 
   if (!response.ok) {

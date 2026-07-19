@@ -2,6 +2,7 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
+  AlertTriangle,
   Box,
   Boxes,
   ChevronRight,
@@ -11,18 +12,26 @@ import {
   FolderTree,
   GitBranch,
   Layers3,
+  Loader2,
   Maximize,
   Network,
   Package,
   Search,
   SearchX,
   ShieldCheck,
+  Sparkles,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
+import { useAIModelCatalog } from '../hooks/useAIModelCatalog';
+import { useResizableDetailPanel } from '../hooks/useResizableDetailPanel';
+import { normalizeAnalysisHistory } from '../lib/analysisHistory';
+import { deriveModuleGraphPositions } from '../lib/architectureView';
+import AIAnalysisControls from './AIAnalysisControls';
+import { GraphHeader, GraphStatusPill, GraphTraceToggle } from './GraphSurface';
 import '../styles/architecture-overview.css';
 
 const NODE_WIDTH = 176;
@@ -33,6 +42,7 @@ const GROUP_COLUMN_GAP = 38;
 const CANVAS_PADDING = 72;
 const MIN_ZOOM = 0.28;
 const MAX_ZOOM = 1.8;
+const MAX_BATCH_MODULES = 20;
 
 const KIND_COLORS = {
   application: '#79b991',
@@ -67,6 +77,10 @@ const COPY = {
     isolated: '孤立模块',
     graph: '模块关系图',
     graphHint: '箭头从使用方指向依赖方 · 双击模块进入内部',
+    direct: '直接关系',
+    fullChain: '完整链路',
+    clearTrace: '清除追踪',
+    traceModule: '追踪：{name}',
     fit: '适应画布',
     zoomIn: '放大',
     zoomOut: '缩小',
@@ -99,10 +113,41 @@ const COPY = {
     selectFrom: '查看使用方',
     selectTo: '查看依赖方',
     noEvidence: '索引中没有附带可展示的证据。',
+    graphPosition: '图中地位',
+    roleEntry: '入口',
+    roleFoundation: '基础',
+    roleHub: '枢纽',
+    roleLeaf: '叶子',
+    roleIsolated: '孤立',
+    roleCycle: '循环成员',
+    roleUnknown: '普通模块',
+    degreeSummary: '{incoming} 个上游 · {outgoing} 个下游 · {evidence} 条证据',
+    aiModuleTitle: 'AI 模块解读',
+    aiModuleEmpty: 'AI 会基于真实模块边、入口文件和代表性源码解释这个模块，不会改写静态依赖关系。',
+    aiSystemPosition: '系统地位',
+    aiInputs: '输入与上游',
+    aiOutputs: '输出与能力',
+    aiCapabilities: '公共能力',
+    aiDependencyInsights: '依赖关系解读',
+    aiRisks: '架构风险',
+    aiEvidenceFiles: '源码依据',
+    analyzeVisible: '分析可见模块',
+    analyzingVisible: 'AI {completed}/{total}',
+    batchComplete: '本批已完成 {count} 个模块的 AI 解读',
+    batchPartial: '本批生成 {completed} 个解读，{failed} 个失败',
+    batchFailed: '本批 {count} 个模块均未生成 AI 解读',
+    analyzingModule: '正在解读模块 {name}',
+    batchHint: '当前筛选每批最多分析 20 个模块，最多并发 2 个',
+    aiReady: 'AI 已解析',
+    details: '模块详情',
+    collapseDetails: '收起详情',
+    expandDetails: '展开详情',
+    resizeDetails: '拖动调整详情宽度',
     noResults: '没有匹配的模块',
     noResultsHint: '调整搜索词或关系筛选后重试。',
     empty: '尚未生成模块架构',
     emptyHint: '架构索引完成后，模块和它们之间的关系会显示在这里。',
+    selectHint: '选择一个模块或依赖关系，查看图中地位、静态证据与 AI 解读。',
     truncated: '当前索引未覆盖全部源码；图中关系只代表已分析范围。',
     inferred: '推断',
     high: '高',
@@ -143,6 +188,10 @@ const COPY = {
     isolated: 'Isolated modules',
     graph: 'Module dependency map',
     graphHint: 'Arrows point from consumers to dependencies · Double-click to drill in',
+    direct: 'Direct',
+    fullChain: 'Full chain',
+    clearTrace: 'Clear trace',
+    traceModule: 'Tracing: {name}',
     fit: 'Fit canvas',
     zoomIn: 'Zoom in',
     zoomOut: 'Zoom out',
@@ -175,10 +224,41 @@ const COPY = {
     selectFrom: 'View consumer',
     selectTo: 'View dependency',
     noEvidence: 'The index contains no displayable evidence for this item.',
+    graphPosition: 'Graph position',
+    roleEntry: 'Entry',
+    roleFoundation: 'Foundation',
+    roleHub: 'Hub',
+    roleLeaf: 'Leaf',
+    roleIsolated: 'Isolated',
+    roleCycle: 'Cycle member',
+    roleUnknown: 'Regular module',
+    degreeSummary: '{incoming} upstream · {outgoing} downstream · {evidence} evidence signals',
+    aiModuleTitle: 'AI module overview',
+    aiModuleEmpty: 'AI explains this module from real edges, entrypoints, and representative source. Static dependencies remain authoritative.',
+    aiSystemPosition: 'System position',
+    aiInputs: 'Inputs and upstream',
+    aiOutputs: 'Outputs and capabilities',
+    aiCapabilities: 'Public capabilities',
+    aiDependencyInsights: 'Dependency insights',
+    aiRisks: 'Architecture risks',
+    aiEvidenceFiles: 'Source evidence',
+    analyzeVisible: 'Analyze visible modules',
+    analyzingVisible: 'AI {completed}/{total}',
+    batchComplete: 'Finished AI analysis for {count} modules in this batch',
+    batchPartial: 'Generated {completed} analyses; {failed} failed',
+    batchFailed: 'No AI analysis was generated for the {count} modules in this batch',
+    analyzingModule: 'Analyzing module {name}',
+    batchHint: 'Explicit action: up to 20 filtered modules per batch, at most 2 concurrent',
+    aiReady: 'AI ready',
+    details: 'Module details',
+    collapseDetails: 'Collapse details',
+    expandDetails: 'Expand details',
+    resizeDetails: 'Drag to resize details',
     noResults: 'No modules match',
     noResultsHint: 'Try another search or relation filter.',
     empty: 'No module architecture yet',
     emptyHint: 'Modules and their relationships appear here after architecture indexing.',
+    selectHint: 'Select a module or dependency to inspect its graph position, static evidence, and AI overview.',
     truncated: 'The index does not cover every source file. Relationships only represent analyzed code.',
     inferred: 'Inferred',
     high: 'High',
@@ -369,7 +449,17 @@ function normalizeArchitecture(index = {}) {
     edge.evidence = unique([...edge.evidence, ...evidence]);
   }
 
-  return { modules, edges: [...mergedEdges.values()], profile: index.profile || {}, coverage: index.coverage || {} };
+  const edges = [...mergedEdges.values()];
+  const fallbackPositions = deriveModuleGraphPositions(modules, edges);
+  return {
+    modules: modules.map((module) => ({
+      ...module,
+      position: { ...fallbackPositions[module.id], ...(module.position || {}) },
+    })),
+    edges,
+    profile: index.profile || {},
+    coverage: index.coverage || {},
+  };
 }
 
 function computeGraphStats(modules, edges) {
@@ -380,6 +470,28 @@ function computeGraphStats(modules, edges) {
   }
   for (const value of stats.values()) value.degree = value.incoming.length + value.outgoing.length;
   return stats;
+}
+
+function traceDirection(startId, stats, direction, transitive) {
+  const visited = new Set();
+  const queue = [startId];
+  while (queue.length) {
+    const current = queue.shift();
+    const relations = stats.get(current)?.[direction] || [];
+    for (const edge of relations) {
+      const next = direction === 'outgoing' ? edge.to : edge.from;
+      if (next === startId || visited.has(next)) continue;
+      visited.add(next);
+      if (transitive) queue.push(next);
+    }
+    if (!transitive) break;
+  }
+  return visited;
+}
+
+function roleLabel(role, copy) {
+  const key = `role${String(role || 'unknown').replace(/^./, (character) => character.toUpperCase())}`;
+  return copy[key] || copy.roleUnknown;
 }
 
 // SCC condensation keeps cyclic workspaces in one band while preserving a stable left-to-right dependency flow.
@@ -541,14 +653,46 @@ function DetailList({ title, icon: Icon, items, emptyText, monospace = false }) 
   );
 }
 
+function ModuleAIOverview({ analysis, copy, moduleById }) {
+  if (!analysis) return <p className="architecture-ai-empty">{copy.aiModuleEmpty}</p>;
+  const namedModule = (id) => moduleById.get(id)?.name || id || '';
+  const inputs = (analysis.inputs || []).map((item) => [item.description, item.moduleId ? `← ${namedModule(item.moduleId)}` : ''].filter(Boolean).join(' '));
+  const outputs = (analysis.outputs || []).map((item) => [item.description, item.moduleId ? `→ ${namedModule(item.moduleId)}` : ''].filter(Boolean).join(' '));
+  const capabilities = (analysis.publicCapabilities || []).map((item) => [item.name, item.description].filter(Boolean).join(' — '));
+  const insights = (analysis.dependencyInsights || []).map((item) => {
+    const edge = item.from && item.to ? `${namedModule(item.from)} → ${namedModule(item.to)}` : '';
+    return [edge, item.reason].filter(Boolean).join(' · ');
+  });
+  const risks = (analysis.risks || []).map((item) => [item.severity ? `[${item.severity}]` : '', item.title, item.description].filter(Boolean).join(' '));
+  return (
+    <>
+      <span className="architecture-ai-role">{analysis.role || copy.roleUnknown}</span>
+      <p className="architecture-ai-responsibility">{analysis.responsibility}</p>
+      {analysis.systemPosition && <div className="architecture-ai-position"><strong>{copy.aiSystemPosition}</strong><span>{analysis.systemPosition}</span></div>}
+      <DetailList title={copy.aiInputs} icon={ArrowUpRight} items={inputs} />
+      <DetailList title={copy.aiOutputs} icon={ArrowDownLeft} items={outputs} />
+      <DetailList title={copy.aiCapabilities} icon={Package} items={capabilities} />
+      <DetailList title={copy.aiDependencyInsights} icon={GitBranch} items={insights} />
+      <DetailList title={copy.aiRisks} icon={AlertTriangle} items={risks} />
+      <DetailList title={copy.aiEvidenceFiles} icon={FileCode2} items={analysis.evidenceFiles || []} monospace />
+    </>
+  );
+}
+
 export default function ArchitectureOverview({
   architectureIndex,
   onClose = () => {},
   onModuleOpen,
+  onAnalyzeModule,
+  onAnalyzeModules,
+  moduleAnalyses = {},
+  moduleAnalysisLoading = {},
+  moduleAnalysisErrors = {},
   repoName = '',
 }) {
   const { language } = useI18n();
   const copy = language === 'en' ? COPY.en : COPY.zh;
+  const modelCatalog = useAIModelCatalog(true);
   const normalized = useMemo(() => normalizeArchitecture(architectureIndex), [architectureIndex]);
   const { modules, edges, profile, coverage } = normalized;
   const moduleById = useMemo(() => new Map(modules.map((module) => [module.id, module])), [modules]);
@@ -556,9 +700,15 @@ export default function ArchitectureOverview({
   const [query, setQuery] = useState('');
   const [kindFilter, setKindFilter] = useState('all');
   const [relationFilter, setRelationFilter] = useState('all');
-  const [selectedModuleId, setSelectedModuleId] = useState(modules[0]?.id || null);
+  const [traceMode, setTraceMode] = useState('transitive');
+  const [selectedModuleId, setSelectedModuleId] = useState(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState(null);
   const [hoveredModuleId, setHoveredModuleId] = useState(null);
+  const [detailsCollapsed, setDetailsCollapsed] = useState(false);
+  const [analysisModel, setAnalysisModel] = useState('');
+  const [historySelection, setHistorySelection] = useState({});
+  const [batchProgress, setBatchProgress] = useState(null);
+  const [batchAnnouncement, setBatchAnnouncement] = useState('');
   const [viewport, setViewport] = useState({ x: 0, y: 0, scale: 1 });
   const overlayRef = useRef(null);
   const dialogRef = useRef(null);
@@ -566,16 +716,28 @@ export default function ArchitectureOverview({
   const searchRef = useRef(null);
   const viewportRef = useRef(viewport);
   const dragRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+  const previousFocusRef = useRef(null);
+  const { width: detailWidth, separatorProps } = useResizableDetailPanel({
+    storageKey: 'code-atlas-architecture-detail-width',
+    containerRef: dialogRef,
+    onCollapse: () => setDetailsCollapsed(true),
+  });
 
   useEffect(() => { viewportRef.current = viewport; }, [viewport]);
+  useEffect(() => { onCloseRef.current = onClose; }, [onClose]);
+  useEffect(() => {
+    if (!analysisModel && modelCatalog.defaultModel) setAnalysisModel(modelCatalog.defaultModel);
+  }, [analysisModel, modelCatalog.defaultModel]);
 
   useEffect(() => {
+    previousFocusRef.current = document.activeElement;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     const handleKeyDown = (event) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (event.key !== 'Tab' || !dialogRef.current) return;
@@ -598,8 +760,9 @@ export default function ArchitectureOverview({
       window.clearTimeout(focusTimer);
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
+      if (previousFocusRef.current instanceof HTMLElement) previousFocusRef.current.focus();
     };
-  }, [onClose]);
+  }, []);
 
   const kinds = useMemo(() => unique(modules.map((module) => module.kind)).sort(), [modules]);
   const filteredModules = useMemo(() => {
@@ -609,9 +772,9 @@ export default function ArchitectureOverview({
       const matchesKind = kindFilter === 'all' || module.kind === kindFilter;
       const matchesRelation = relationFilter === 'all'
         || (relationFilter === 'connected' && (stats.incoming.length || stats.outgoing.length))
-        || (relationFilter === 'entry' && !stats.incoming.length && stats.outgoing.length)
-        || (relationFilter === 'leaf' && stats.incoming.length && !stats.outgoing.length)
-        || (relationFilter === 'isolated' && !stats.incoming.length && !stats.outgoing.length);
+        || (relationFilter === 'entry' && (module.position?.primaryRole === 'entry' || (!stats.incoming.length && stats.outgoing.length)))
+        || (relationFilter === 'leaf' && (module.position?.primaryRole === 'foundation' || (stats.incoming.length && !stats.outgoing.length)))
+        || (relationFilter === 'isolated' && (module.position?.primaryRole === 'isolated' || (!stats.incoming.length && !stats.outgoing.length)));
       const haystack = [
         module.name,
         module.kind,
@@ -620,6 +783,7 @@ export default function ArchitectureOverview({
         ...module.entrypoints,
         ...module.publicApi,
         ...module.evidence,
+        ...(module.position?.roles || []),
       ].join(' ').toLocaleLowerCase();
       return matchesKind && matchesRelation && (!term || haystack.includes(term));
     });
@@ -630,13 +794,31 @@ export default function ArchitectureOverview({
   const layout = useMemo(() => layoutGraph(filteredModules, filteredEdges), [filteredModules, filteredEdges]);
   const selectedModule = selectedModuleId ? moduleById.get(selectedModuleId) : null;
   const selectedEdge = selectedEdgeId ? edges.find((edge) => edge.id === selectedEdgeId) : null;
+  const activeModuleId = hoveredModuleId || selectedModuleId;
+  const upstreamIds = useMemo(() => activeModuleId
+    ? traceDirection(activeModuleId, graphStats, 'incoming', traceMode === 'transitive')
+    : new Set(), [activeModuleId, graphStats, traceMode]);
+  const downstreamIds = useMemo(() => activeModuleId
+    ? traceDirection(activeModuleId, graphStats, 'outgoing', traceMode === 'transitive')
+    : new Set(), [activeModuleId, graphStats, traceMode]);
+  const selectedHistory = useMemo(() => selectedModuleId
+    ? normalizeAnalysisHistory(moduleAnalyses[selectedModuleId])
+    : [], [selectedModuleId, moduleAnalyses]);
+  const requestedHistoryId = selectedModuleId ? historySelection[selectedModuleId] : '';
+  const selectedHistoryId = selectedModuleId
+    ? (selectedHistory.some((record) => record.id === requestedHistoryId) ? requestedHistoryId : selectedHistory[0]?.id || '')
+    : '';
+  const selectedAnalysisRecord = selectedHistory.find((record) => record.id === selectedHistoryId) || selectedHistory[0];
+  const selectedAnalysis = selectedAnalysisRecord?.analysis || null;
+  const activeAnalysisCount = Object.values(moduleAnalysisLoading).filter(Boolean).length;
 
   useEffect(() => {
     if (selectedEdgeId && !filteredEdges.some((edge) => edge.id === selectedEdgeId)) setSelectedEdgeId(null);
-    if (selectedModuleId && filteredIds.has(selectedModuleId)) return;
-    setSelectedModuleId(filteredModules[0]?.id || null);
-    setSelectedEdgeId(null);
-  }, [filteredIds, filteredModules, filteredEdges, selectedModuleId, selectedEdgeId]);
+    if (selectedModuleId && !filteredIds.has(selectedModuleId)) {
+      setSelectedModuleId(null);
+      setSelectedEdgeId(null);
+    }
+  }, [filteredIds, filteredEdges, selectedModuleId, selectedEdgeId]);
 
   const fitGraph = useCallback(() => {
     const element = canvasRef.current;
@@ -686,6 +868,49 @@ export default function ArchitectureOverview({
     onModuleOpen(module.filePaths, module);
   }, [onModuleOpen]);
 
+  const analyzeSelectedModule = useCallback(async () => {
+    if (!selectedModule || !onAnalyzeModule) return;
+    const record = await onAnalyzeModule(selectedModule, {
+      modelOverride: analysisModel || undefined,
+      provider: modelCatalog.provider,
+      defaultModel: modelCatalog.defaultModel,
+      force: selectedHistory.length > 0,
+    });
+    if (record) setHistorySelection((current) => ({ ...current, [selectedModule.id]: record.id }));
+  }, [selectedModule, selectedHistory.length, onAnalyzeModule, analysisModel, modelCatalog.provider, modelCatalog.defaultModel]);
+
+  const analyzeVisibleModules = useCallback(async () => {
+    if (!onAnalyzeModules || batchProgress || Object.values(moduleAnalysisLoading).some(Boolean)) return;
+    const withoutAnalysis = filteredModules.filter((module) => !(moduleAnalyses[module.id] || []).length);
+    const candidates = (withoutAnalysis.length ? withoutAnalysis : filteredModules)
+      .filter((module) => !moduleAnalysisLoading[module.id]);
+    const targets = candidates.slice(0, MAX_BATCH_MODULES);
+    if (!targets.length) return;
+    setBatchProgress({ completed: 0, total: targets.length });
+    setBatchAnnouncement(interpolate(copy.analyzingVisible, { completed: 0, total: targets.length }));
+    let results = [];
+    try {
+      results = await onAnalyzeModules(targets, {
+        modelOverride: analysisModel || undefined,
+        provider: modelCatalog.provider,
+        defaultModel: modelCatalog.defaultModel,
+        force: withoutAnalysis.length === 0,
+        onProgress: (progress) => {
+          setBatchProgress(progress);
+          setBatchAnnouncement(interpolate(copy.analyzingVisible, progress));
+        },
+      });
+    } finally {
+      setBatchProgress(null);
+      const completed = (results || []).filter((item) => item?.record).length;
+      const failed = Math.max(0, targets.length - completed);
+      setBatchAnnouncement(interpolate(
+        failed === 0 ? copy.batchComplete : completed > 0 ? copy.batchPartial : copy.batchFailed,
+        { count: targets.length, completed, failed },
+      ));
+    }
+  }, [onAnalyzeModules, batchProgress, filteredModules, moduleAnalyses, moduleAnalysisLoading, analysisModel, modelCatalog.provider, modelCatalog.defaultModel, copy]);
+
   const changeZoom = useCallback((factor, center) => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -734,34 +959,51 @@ export default function ArchitectureOverview({
     ? Math.round(coverageValue <= 1 ? coverageValue * 100 : coverageValue)
     : null;
   const isTruncated = Boolean(profile.truncated || profile.partial || coverage.source?.truncated || coverage.complete === false || (normalizedCoverage !== null && normalizedCoverage < 100));
-  const activeModuleId = hoveredModuleId || selectedModuleId;
-
   const breadcrumbTail = selectedEdge
     ? `${moduleById.get(selectedEdge.from)?.name || selectedEdge.from} → ${moduleById.get(selectedEdge.to)?.name || selectedEdge.to}`
     : selectedModule?.name;
 
   return (
     <div ref={overlayRef} className="architecture-overview-overlay" onMouseDown={(event) => { if (event.target === overlayRef.current) onClose(); }}>
-      <section ref={dialogRef} className="architecture-overview" role="dialog" aria-modal="true" aria-labelledby="architecture-overview-title">
-        <header className="architecture-overview-header">
-          <div className="architecture-overview-brand">
-            <span className="architecture-overview-brand-icon"><Layers3 size={18} aria-hidden="true" /></span>
-            <div>
-              <span>{copy.mode}</span>
-              <h1 id="architecture-overview-title">{repoName || copy.title}</h1>
+      <section ref={dialogRef} className="architecture-overview graph-surface" role="dialog" aria-modal="true" aria-labelledby="architecture-overview-title">
+        <GraphHeader
+          className="architecture-overview-header"
+          icon={<Layers3 size={18} />}
+          subtitle={copy.mode}
+          title={repoName || copy.title}
+          titleId="architecture-overview-title"
+          actions={<>
+            <div className="architecture-profile-metrics" aria-label={copy.title}>
+              <ProfileMetric icon={FolderTree} value={compactNumber(profileFiles)} label={copy.files} />
+              <ProfileMetric icon={FileCode2} value={compactNumber(profileSources)} label={copy.sourceFiles} />
+              <ProfileMetric icon={Boxes} value={compactNumber(modules.length)} label={copy.modules} />
+              <ProfileMetric icon={GitBranch} value={compactNumber(edges.length)} label={copy.relations} />
+              {normalizedCoverage !== null && <ProfileMetric icon={ShieldCheck} value={`${normalizedCoverage}%`} label={copy.analysisCoverage} />}
             </div>
-          </div>
-          <div className="architecture-profile-metrics" aria-label={copy.title}>
-            <ProfileMetric icon={FolderTree} value={compactNumber(profileFiles)} label={copy.files} />
-            <ProfileMetric icon={FileCode2} value={compactNumber(profileSources)} label={copy.sourceFiles} />
-            <ProfileMetric icon={Boxes} value={compactNumber(modules.length)} label={copy.modules} />
-            <ProfileMetric icon={GitBranch} value={compactNumber(edges.length)} label={copy.relations} />
-            {normalizedCoverage !== null && <ProfileMetric icon={ShieldCheck} value={`${normalizedCoverage}%`} label={copy.analysisCoverage} />}
-          </div>
-          <button className="architecture-icon-button architecture-close" type="button" onClick={onClose} aria-label={copy.close} title={copy.close}>
-            <X size={18} aria-hidden="true" />
-          </button>
-        </header>
+            {isTruncated && <GraphStatusPill tone="warning" title={copy.truncated}><AlertTriangle size={13} />{copy.analysisCoverage}</GraphStatusPill>}
+            <button
+              className="architecture-batch-analyze"
+              type="button"
+              onClick={analyzeVisibleModules}
+              disabled={!onAnalyzeModules || Boolean(batchProgress) || activeAnalysisCount > 0 || !filteredModules.length}
+              title={copy.batchHint}
+            >
+              {batchProgress ? <Loader2 size={14} className="fog-spin" /> : <Sparkles size={14} />}
+              <span>{batchProgress ? interpolate(copy.analyzingVisible, batchProgress) : copy.analyzeVisible}</span>
+            </button>
+            <button className="architecture-icon-button architecture-close" type="button" onClick={onClose} aria-label={copy.close} title={copy.close}>
+              <X size={18} aria-hidden="true" />
+            </button>
+          </>}
+        />
+        <span className="architecture-visually-hidden" role="status" aria-live="polite">
+          {batchAnnouncement}
+        </span>
+        <span className="architecture-visually-hidden" role="status" aria-live="polite">
+          {selectedModule && moduleAnalysisLoading[selectedModule.id]
+            ? interpolate(copy.analyzingModule, { name: selectedModule.name })
+            : selectedModule && selectedAnalysis ? `${copy.aiReady}: ${selectedModule.name}` : ''}
+        </span>
 
         <div className="architecture-overview-context">
           <nav className="architecture-breadcrumb" aria-label="Breadcrumb">
@@ -796,10 +1038,24 @@ export default function ArchitectureOverview({
               <option value="isolated">{copy.isolated}</option>
             </select>
           </label>
+          <GraphTraceToggle
+            value={traceMode}
+            onChange={setTraceMode}
+            directLabel={copy.direct}
+            transitiveLabel={copy.fullChain}
+          />
+          {selectedModule && (
+            <button className="architecture-focus-pill" type="button" onClick={() => setSelectedModuleId(null)} title={copy.clearTrace}>
+              {interpolate(copy.traceModule, { name: selectedModule.name })} ×
+            </button>
+          )}
           <span className="architecture-toolbar-count">{interpolate(copy.modulesVisible, { visible: filteredModules.length, total: modules.length })}</span>
         </div>
 
-        <div className="architecture-workspace">
+        <div
+          className={`architecture-workspace ${detailsCollapsed ? 'details-collapsed' : ''}`}
+          style={!detailsCollapsed ? { '--architecture-detail-width': `${detailWidth}px` } : undefined}
+        >
           <aside className="architecture-module-index" aria-label={copy.moduleIndex}>
             <header><div><span>{copy.moduleIndex}</span><small>{filteredModules.length}</small></div><Package size={15} aria-hidden="true" /></header>
             <div className="architecture-module-list">
@@ -812,10 +1068,13 @@ export default function ArchitectureOverview({
                     className={selectedModuleId === module.id ? 'active' : ''}
                     onClick={() => selectModule(module.id)}
                     onDoubleClick={() => openModule(module)}
-                    aria-current={selectedModuleId === module.id ? 'true' : undefined}
+                    aria-pressed={selectedModuleId === module.id}
                   >
                     <i style={{ '--module-color': moduleColor(module.kind) }} />
-                    <span><strong>{module.name}</strong><small>{copy[module.kind] || module.kind} · {module.fileCount} {copy.files}</small></span>
+                    <span>
+                      <strong>{module.name}{(moduleAnalyses[module.id] || []).length > 0 && <i className="architecture-list-ai" title={copy.aiReady}>AI</i>}</strong>
+                      <small>{roleLabel(module.position?.primaryRole, copy)} · {module.fileCount} {copy.files}</small>
+                    </span>
                     <em>{stats.incoming.length + stats.outgoing.length}</em>
                   </button>
                 );
@@ -845,7 +1104,7 @@ export default function ArchitectureOverview({
               onDoubleClick={(event) => { if (event.target === event.currentTarget) fitGraph(); }}
             >
               {filteredModules.length ? (
-                <svg width="100%" height="100%" aria-label={copy.graph}>
+                <svg width="100%" height="100%" role="group" aria-label={copy.graph}>
                   <defs>
                     <marker id="architecture-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
                       <path d="M 0 0 L 8 4 L 0 8 z" />
@@ -864,7 +1123,13 @@ export default function ArchitectureOverview({
                       {filteredEdges.map((edge) => {
                         const fromPosition = layout.positions[edge.from];
                         const toPosition = layout.positions[edge.to];
-                        const active = edge.id === selectedEdgeId || activeModuleId === edge.from || activeModuleId === edge.to;
+                        const tracedDownstream = Boolean(activeModuleId)
+                          && (traceMode === 'transitive' ? (edge.from === activeModuleId || downstreamIds.has(edge.from)) : edge.from === activeModuleId)
+                          && downstreamIds.has(edge.to);
+                        const tracedUpstream = Boolean(activeModuleId)
+                          && upstreamIds.has(edge.from)
+                          && (traceMode === 'transitive' ? (edge.to === activeModuleId || upstreamIds.has(edge.to)) : edge.to === activeModuleId);
+                        const active = edge.id === selectedEdgeId || tracedDownstream || tracedUpstream;
                         const dimmed = Boolean(activeModuleId || selectedEdgeId) && !active;
                         const path = edgePath(fromPosition, toPosition);
                         const fromName = moduleById.get(edge.from)?.name || edge.from;
@@ -903,20 +1168,21 @@ export default function ArchitectureOverview({
                         const stats = graphStats.get(module.id) || { incoming: [], outgoing: [] };
                         const selected = selectedModuleId === module.id;
                         const related = selectedEdge && (selectedEdge.from === module.id || selectedEdge.to === module.id);
+                        const upstream = upstreamIds.has(module.id);
+                        const downstream = downstreamIds.has(module.id);
                         const dimmed = Boolean(selectedModuleId || selectedEdgeId || hoveredModuleId)
                           && !selected && !related && hoveredModuleId !== module.id
-                          && activeModuleId !== module.id
-                          && !(activeModuleId && (graphStats.get(activeModuleId)?.incoming.some((edge) => edge.from === module.id)
-                            || graphStats.get(activeModuleId)?.outgoing.some((edge) => edge.to === module.id)));
+                          && !upstream && !downstream;
                         return (
                           <g
                             key={module.id}
-                            className={`architecture-node ${selected ? 'selected' : ''} ${related ? 'related' : ''} ${dimmed ? 'dimmed' : ''}`}
+                            className={`architecture-node ${selected ? 'selected' : ''} ${related ? 'related' : ''} ${upstream ? 'upstream' : ''} ${downstream ? 'downstream' : ''} ${dimmed ? 'dimmed' : ''}`}
                             transform={`translate(${position.x} ${position.y})`}
                             style={{ '--module-color': moduleColor(module.kind) }}
                             role="button"
                             tabIndex="0"
                             aria-label={interpolate(copy.moduleLabel, { name: module.name, files: module.fileCount, relations: stats.incoming.length + stats.outgoing.length })}
+                            aria-pressed={selected}
                             onPointerDown={(event) => event.stopPropagation()}
                             onClick={() => selectModule(module.id)}
                             onDoubleClick={() => openModule(module)}
@@ -925,10 +1191,9 @@ export default function ArchitectureOverview({
                             onFocus={() => setHoveredModuleId(module.id)}
                             onBlur={() => setHoveredModuleId(null)}
                             onKeyDown={(event) => {
-                              if (event.key === 'Enter') selectModule(module.id);
-                              if (event.key === ' ') {
+                              if (event.key === 'Enter' || event.key === ' ') {
                                 event.preventDefault();
-                                openModule(module);
+                                selectModule(module.id);
                               }
                             }}
                           >
@@ -936,7 +1201,8 @@ export default function ArchitectureOverview({
                             <rect className="architecture-node-accent" width="4" height={NODE_HEIGHT - 18} x="0" y="9" rx="2" />
                             <circle className="architecture-node-kind" cx="18" cy="19" r="4" />
                             <text className="architecture-node-name" x="30" y="23">{module.name.length > 21 ? `${module.name.slice(0, 20)}…` : module.name}</text>
-                            <text className="architecture-node-meta" x="16" y="48">{module.fileCount} {copy.files} · {stats.incoming.length} ↑ · {stats.outgoing.length} ↓</text>
+                            <text className="architecture-node-meta" x="16" y="48">{roleLabel(module.position?.primaryRole, copy)} · {stats.incoming.length} ↑ · {stats.outgoing.length} ↓</text>
+                            {(moduleAnalyses[module.id] || []).length > 0 && <circle className="architecture-node-ai" cx={NODE_WIDTH - 15} cy="18" r="5"><title>{copy.aiReady}</title></circle>}
                             {module.confidence.level === 'low' && <text className="architecture-node-inferred" x={NODE_WIDTH - 13} y="49" textAnchor="end">{copy.inferred}</text>}
                           </g>
                         );
@@ -954,7 +1220,16 @@ export default function ArchitectureOverview({
             </div>
           </main>
 
-          <aside className="architecture-detail-panel" aria-live="polite">
+          {!detailsCollapsed && <div className="architecture-detail-resizer" {...separatorProps} aria-label={copy.resizeDetails} title={copy.resizeDetails} />}
+          {detailsCollapsed ? (
+            <aside className="architecture-detail-panel collapsed">
+              <button type="button" className="architecture-detail-expand" onClick={() => setDetailsCollapsed(false)} title={copy.expandDetails}>
+                <ChevronRight size={16} aria-hidden="true" />
+                <span>{copy.details}</span>
+              </button>
+            </aside>
+          ) : (
+          <aside className="architecture-detail-panel">
             {selectedEdge ? (() => {
               const from = moduleById.get(selectedEdge.from);
               const to = moduleById.get(selectedEdge.to);
@@ -962,6 +1237,7 @@ export default function ArchitectureOverview({
                 <>
                   <header className="architecture-detail-header">
                     <span>{copy.edgeDetail}</span>
+                    <button className="architecture-collapse-details" type="button" onClick={() => setDetailsCollapsed(true)} title={copy.collapseDetails}><ChevronRight size={15} /></button>
                     <h2>{from?.name || selectedEdge.from}<ArrowRight size={16} aria-hidden="true" />{to?.name || selectedEdge.to}</h2>
                     <p>{interpolate(copy.edgeDirection, { from: from?.name || selectedEdge.from, to: to?.name || selectedEdge.to })}</p>
                   </header>
@@ -979,10 +1255,19 @@ export default function ArchitectureOverview({
               );
             })() : selectedModule ? (() => {
               const stats = allStats.get(selectedModule.id) || { incoming: [], outgoing: [] };
+              const position = selectedModule.position || {
+                primaryRole: !stats.incoming.length && !stats.outgoing.length
+                  ? 'isolated'
+                  : !stats.incoming.length ? 'entry' : !stats.outgoing.length ? 'foundation' : 'hub',
+                roles: [],
+                totalEvidenceCount: stats.incoming.reduce((sum, edge) => sum + edge.weight, 0)
+                  + stats.outgoing.reduce((sum, edge) => sum + edge.weight, 0),
+              };
               return (
                 <>
                   <header className="architecture-detail-header module">
                     <div className="architecture-kind-badge" style={{ '--module-color': moduleColor(selectedModule.kind) }}><Box size={13} aria-hidden="true" />{copy[selectedModule.kind] || selectedModule.kind}</div>
+                    <button className="architecture-collapse-details" type="button" onClick={() => setDetailsCollapsed(true)} title={copy.collapseDetails}><ChevronRight size={15} /></button>
                     <h2>{selectedModule.name}</h2>
                     <p>{selectedModule.rootPaths[0] || selectedModule.id}</p>
                   </header>
@@ -992,6 +1277,38 @@ export default function ArchitectureOverview({
                     <span><strong>{stats.incoming.length}</strong><small>{copy.usedBy}</small></span>
                     <span><strong>{stats.outgoing.length}</strong><small>{copy.dependsOn}</small></span>
                   </div>
+                  <section className="architecture-detail-section architecture-position">
+                    <h3><Network size={14} aria-hidden="true" />{copy.graphPosition}</h3>
+                    <div className="architecture-role-chips">
+                      {[position.primaryRole, ...(position.roles || []).filter((role) => role !== position.primaryRole)].map((role) => (
+                        <span key={role} className={role}>{roleLabel(role, copy)}</span>
+                      ))}
+                    </div>
+                    <p>{interpolate(copy.degreeSummary, {
+                      incoming: position.inDegree ?? stats.incoming.length,
+                      outgoing: position.outDegree ?? stats.outgoing.length,
+                      evidence: position.totalEvidenceCount ?? 0,
+                    })}</p>
+                  </section>
+                  <section className="architecture-detail-section architecture-module-ai">
+                    <h3><Sparkles size={14} aria-hidden="true" />{copy.aiModuleTitle}</h3>
+                    <AIAnalysisControls
+                      catalog={modelCatalog}
+                      model={analysisModel}
+                      onModelChange={setAnalysisModel}
+                      history={selectedHistory}
+                      selectedHistoryId={selectedHistoryId}
+                      onHistoryChange={(recordId) => setHistorySelection((current) => ({
+                        ...current,
+                        [selectedModule.id]: recordId,
+                      }))}
+                      onAnalyze={analyzeSelectedModule}
+                      analyzing={Boolean(moduleAnalysisLoading[selectedModule.id])}
+                      disabled={Boolean(batchProgress) || activeAnalysisCount >= 2}
+                      error={moduleAnalysisErrors[selectedModule.id] || ''}
+                    />
+                    <ModuleAIOverview analysis={selectedAnalysis} copy={copy} moduleById={moduleById} />
+                  </section>
                   <section className="architecture-detail-section architecture-responsibility">
                     <h3><Code2 size={14} aria-hidden="true" />{copy.responsibility}</h3>
                     <p>{selectedModule.responsibility || copy.noResponsibility}</p>
@@ -1027,9 +1344,16 @@ export default function ArchitectureOverview({
                 </>
               );
             })() : (
-              <div className="architecture-detail-placeholder"><Network size={26} aria-hidden="true" /><p>{copy.emptyHint}</p></div>
+              <div className="architecture-detail-placeholder">
+                <button className="architecture-collapse-details" type="button" onClick={() => setDetailsCollapsed(true)} title={copy.collapseDetails}>
+                  <ChevronRight size={15} aria-hidden="true" />
+                </button>
+                <Network size={26} aria-hidden="true" />
+                <p>{copy.selectHint}</p>
+              </div>
             )}
           </aside>
+          )}
         </div>
       </section>
     </div>

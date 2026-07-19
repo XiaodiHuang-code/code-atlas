@@ -13,5 +13,8 @@ test('passes an explicit per-analysis model through the shared AI adapter', () =
     modelOverride: 'analysis-model',
     temperature: 0.2,
     maxTokens: 500,
+    signal: undefined,
+    dataOnly: false,
+    codexWorkingDirectory: undefined,
   });
 });
