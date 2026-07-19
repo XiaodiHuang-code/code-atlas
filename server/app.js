@@ -5,26 +5,36 @@ import { fileURLToPath } from 'node:url';
 import { createArchitectureRouter } from './routes/architecture.js';
 import chatRouter from './routes/chat.js';
 import configRouter from './routes/config.js';
-import dependenciesRouter from './routes/dependencies.js';
+import { createDependenciesRouter } from './routes/dependencies.js';
 import fileRouter from './routes/file.js';
 import localRouter from './routes/local.js';
 import repoRouter from './routes/repo.js';
 import { createReviewRouter } from './routes/review.js';
 import searchRouter from './routes/search.js';
+import { requireTrustedOrigin, trustedCorsOptions } from './lib/transport.js';
 
 const moduleDirectory = path.dirname(fileURLToPath(import.meta.url));
 
-export function createApp({ production = process.env.NODE_ENV === 'production', reviewService, architectureService } = {}) {
+export function createApp({
+  production = process.env.NODE_ENV === 'production',
+  reviewService,
+  architectureService,
+  dependencyService,
+} = {}) {
   const app = express();
 
-  // This route owns its trust, concurrency, and body-size gates so they run before JSON parsing.
+  // Every browser-facing API shares one explicit origin policy. Keep this before
+  // route-local parsers so an untrusted page cannot force large body allocation.
+  app.use('/api', requireTrustedOrigin());
+  app.use('/api', cors(trustedCorsOptions));
+
+  // This route owns its concurrency and body-size gates so they run before JSON parsing.
   app.use('/api/architecture', createArchitectureRouter(architectureService));
-  app.use(cors());
   app.use(express.json({ limit: '24mb' }));
 
   app.use('/api/search', searchRouter);
   app.use('/api/repo/code', repoRouter);
-  app.use('/api/repo/dependencies', dependenciesRouter);
+  app.use('/api/repo/dependencies', createDependenciesRouter(dependencyService));
   app.use('/api/repo/local', localRouter);
   app.use('/api/file', fileRouter);
   app.use('/api/chat/code', chatRouter);

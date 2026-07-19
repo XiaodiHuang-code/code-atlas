@@ -195,14 +195,16 @@
   font-weight: 620;
 }
 
-.architecture-coverage-warning {
+.architecture-coverage-message {
   display: flex;
   align-items: center;
   gap: 6px;
   margin: 0;
-  color: #c8aa76;
   font-size: 0.58rem;
 }
+
+.architecture-coverage-message.is-warning { color: #c8aa76; }
+.architecture-coverage-message.is-neutral { color: var(--local-muted); }
 
 .architecture-toolbar {
   min-width: 0;
@@ -1158,6 +1160,8 @@ html[data-theme="light"] .architecture-open-module small {
 .architecture-profile-metric > svg { color: var(--graph-accent); }
 .architecture-profile-metric strong { color: var(--graph-text); font-size: 0.72rem; }
 .architecture-profile-metric small { color: var(--graph-muted); font-size: 0.6rem; }
+.architecture-profile-metric.tone-warning > svg { color: var(--graph-cycle); }
+.architecture-profile-metric.tone-neutral > svg { color: var(--graph-muted); }
 
 .architecture-batch-analyze {
   min-height: 32px;
@@ -1183,7 +1187,9 @@ html[data-theme="light"] .architecture-open-module small {
 }
 .architecture-overview-context { min-height: 36px; padding-block: 7px; }
 .architecture-breadcrumb { color: var(--graph-muted); font-size: 0.67rem; }
-.architecture-coverage-warning { color: var(--graph-cycle); font-size: 0.66rem; }
+.architecture-coverage-message { max-width: min(720px, 54vw); font-size: 0.66rem; line-height: 1.35; }
+.architecture-coverage-message.is-warning { color: var(--graph-cycle); }
+.architecture-coverage-message.is-neutral { color: var(--graph-muted); }
 
 .architecture-toolbar {
   gap: 8px;
@@ -1411,7 +1417,9 @@ html[data-theme="light"] .architecture-node.related .architecture-node-surface {
 
 @media (max-width: 980px) {
   .architecture-overview.graph-surface { grid-template-rows: 56px auto auto minmax(0, 1fr); }
-  .architecture-overview-header .architecture-profile-metrics { display: none; }
+  .architecture-overview-header .architecture-profile-metrics { display: flex; }
+  .architecture-overview-header .architecture-profile-metric:nth-child(-n + 4) { display: none; }
+  .architecture-overview-header .architecture-profile-metric:nth-last-child(-n + 2) { display: flex; }
   .architecture-workspace,
   .architecture-workspace.details-collapsed { grid-template-columns: minmax(0, 1fr) var(--architecture-detail-width, 300px); }
   .architecture-module-index { display: none; }
@@ -1421,8 +1429,16 @@ html[data-theme="light"] .architecture-node.related .architecture-node-surface {
 @media (max-width: 720px) {
   .architecture-overview.graph-surface { height: 100dvh; grid-template-rows: 58px auto auto minmax(0, 1fr); border-radius: 0; }
   .architecture-overview-header .graph-header-actions { gap: 5px; }
+  .architecture-overview-header .architecture-profile-metrics { display: flex; gap: 4px; }
+  .architecture-overview-header .architecture-profile-metric {
+    min-width: 60px;
+    gap: 5px;
+    padding-inline: 6px;
+  }
+  .architecture-overview-header .architecture-profile-metric > svg { display: none; }
   .architecture-batch-analyze { width: 40px; min-width: 40px; height: 40px; padding: 0; justify-content: center; }
   .architecture-batch-analyze span { display: none; }
+  .architecture-coverage-message { width: 100%; max-width: 100%; }
   .architecture-toolbar .graph-trace-toggle { width: 100%; order: 3; }
   .architecture-focus-pill { order: 4; max-width: calc(100% - 80px); }
   .architecture-workspace,

@@ -1,3 +1,8 @@
+import {
+  buildLocalModuleAnalysisRequest,
+  buildLocalProjectAnalysisRequest,
+} from './lib/localProjectPayload.js';
+
 const API_BASE = import.meta.env?.VITE_API_BASE || '';
 
 function jsonHeaders(extra = {}) {
@@ -66,18 +71,11 @@ export async function getDependencyGraph(owner, repo, branch, options = {}) {
 }
 
 export async function analyzeLocalProject(project) {
+  const request = buildLocalProjectAnalysisRequest(project);
   const response = await fetch(`${API_BASE}/api/repo/local`, {
     method: 'POST',
     headers: jsonHeaders(),
-    body: JSON.stringify({
-      projectName: project.projectName,
-      allFiles: project.allFiles,
-      textFiles: project.textFiles,
-      fingerprint: project.fingerprint,
-      analysisMode: project.analysisMode,
-      analysisPreference: project.analysisPreference,
-      projectProfile: project.projectProfile,
-    }),
+    body: request.body,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) throw new Error(data.error || '本地项目解析失败');
@@ -85,10 +83,11 @@ export async function analyzeLocalProject(project) {
 }
 
 export async function analyzeLocalModule(project) {
+  const request = buildLocalModuleAnalysisRequest(project);
   const response = await fetch(`${API_BASE}/api/repo/local/module`, {
     method: 'POST',
     headers: jsonHeaders(),
-    body: JSON.stringify(project),
+    body: request.body,
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.error) throw new Error(data.error || '本地模块解析失败');

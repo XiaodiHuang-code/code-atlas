@@ -29,7 +29,7 @@ import { useI18n } from '../i18n';
 import { useAIModelCatalog } from '../hooks/useAIModelCatalog';
 import { useResizableDetailPanel } from '../hooks/useResizableDetailPanel';
 import { normalizeAnalysisHistory } from '../lib/analysisHistory';
-import { deriveModuleGraphPositions } from '../lib/architectureView';
+import { deriveModuleGraphPositions, normalizeArchitectureCoverage } from '../lib/architectureView';
 import AIAnalysisControls from './AIAnalysisControls';
 import { GraphHeader, GraphStatusPill, GraphTraceToggle } from './GraphSurface';
 import '../styles/architecture-overview.css';
@@ -89,7 +89,19 @@ const COPY = {
     sourceFiles: '源码',
     modules: '模块',
     relations: '关系',
-    analysisCoverage: '覆盖率',
+    relationCoverage: '关系图',
+    deepReadCoverage: '深度阅读',
+    coverageUnknown: '待确认',
+    coverageIncomplete: '未完整覆盖',
+    coverageCount: '{done}/{total} 个源码文件',
+    relationCoverageHint: '静态关系覆盖：综合源码扫描、清单解析、模块归属和依赖映射；不保证动态加载、反射或生成代码',
+    deepReadCoverageHint: '深度阅读用于文件、类、函数等详细分析',
+    relationScanStage: '源码扫描',
+    manifestStage: '清单解析',
+    assignmentStage: '模块归属',
+    dependencyStage: '依赖映射',
+    graphComplete: '静态检查阶段均通过',
+    graphIncomplete: '静态检查阶段未全部通过',
     overview: '模块详情',
     edgeDetail: '依赖证据',
     responsibility: '职责',
@@ -148,7 +160,8 @@ const COPY = {
     empty: '尚未生成模块架构',
     emptyHint: '架构索引完成后，模块和它们之间的关系会显示在这里。',
     selectHint: '选择一个模块或依赖关系，查看图中地位、静态证据与 AI 解读。',
-    truncated: '当前索引未覆盖全部源码；图中关系只代表已分析范围。',
+    relationIncomplete: '静态关系图检查未通过；模块图可能缺失关系。',
+    deepReadPartial: '深度阅读 {percent} · 不影响当前静态关系覆盖',
     inferred: '推断',
     high: '高',
     medium: '中',
@@ -200,7 +213,19 @@ const COPY = {
     sourceFiles: 'Sources',
     modules: 'Modules',
     relations: 'Relations',
-    analysisCoverage: 'Coverage',
+    relationCoverage: 'Relation map',
+    deepReadCoverage: 'Deep read',
+    coverageUnknown: 'Pending',
+    coverageIncomplete: 'Incomplete',
+    coverageCount: '{done}/{total} source files',
+    relationCoverageHint: 'Static relation coverage across source scanning, manifests, ownership, and edge mapping; dynamic loading, reflection, and generated code are not guaranteed',
+    deepReadCoverageHint: 'Deep reading powers detailed file, class, and function analysis',
+    relationScanStage: 'Source scan',
+    manifestStage: 'Manifests',
+    assignmentStage: 'Module ownership',
+    dependencyStage: 'Edge mapping',
+    graphComplete: 'All static-analysis stages passed',
+    graphIncomplete: 'Some static-analysis stages failed',
     overview: 'Module details',
     edgeDetail: 'Dependency evidence',
     responsibility: 'Responsibility',
@@ -259,7 +284,8 @@ const COPY = {
     empty: 'No module architecture yet',
     emptyHint: 'Modules and their relationships appear here after architecture indexing.',
     selectHint: 'Select a module or dependency to inspect its graph position, static evidence, and AI overview.',
-    truncated: 'The index does not cover every source file. Relationships only represent analyzed code.',
+    relationIncomplete: 'Static relation-map checks failed; the module map may be missing relations.',
+    deepReadPartial: 'Deep read {percent} · current static relation coverage is unaffected',
     inferred: 'Inferred',
     high: 'High',
     medium: 'Medium',
@@ -631,9 +657,10 @@ function confidenceLabel(confidence, copy) {
   return confidence.percent === null ? label : `${label} · ${confidence.percent}%`;
 }
 
-function ProfileMetric({ icon: Icon, value, label }) {
+function ProfileMetric({ icon: Icon, value, label, title, tone = 'default' }) {
+  const accessibleLabel = title || `${label}: ${value}`;
   return (
-    <div className="architecture-profile-metric">
+    <div className={`architecture-profile-metric tone-${tone}`} role="group" title={title} aria-label={accessibleLabel}>
       <Icon size={15} aria-hidden="true" />
       <span><strong>{value}</strong><small>{label}</small></span>
     </div>
@@ -951,14 +978,35 @@ export default function ArchitectureOverview({
 
   const profileFiles = Number(profile.fileCount ?? profile.totalFiles ?? modules.reduce((sum, module) => sum + module.fileCount, 0)) || 0;
   const profileSources = Number(profile.sourceFileCount ?? profile.sourceFiles ?? modules.reduce((sum, module) => sum + module.sourceFileCount, 0)) || 0;
-  const coverageValue = profile.coverage?.percent
-    ?? profile.coverage
-    ?? profile.analysisCoverage
-    ?? coverage.source?.ratio;
-  const normalizedCoverage = typeof coverageValue === 'number'
-    ? Math.round(coverageValue <= 1 ? coverageValue * 100 : coverageValue)
-    : null;
-  const isTruncated = Boolean(profile.truncated || profile.partial || coverage.source?.truncated || coverage.complete === false || (normalizedCoverage !== null && normalizedCoverage < 100));
+  const coverageSummary = useMemo(() => normalizeArchitectureCoverage(coverage, profile), [coverage, profile]);
+  const graphCoverage = coverageSummary.graph;
+  const deepReadCoverage = coverageSummary.deepRead;
+  const relationCoverageValue = graphCoverage.incomplete && graphCoverage.percent === 100
+    ? '<100%'
+    : graphCoverage.percent === null ? (graphCoverage.incomplete ? '<100%' : '—') : `${graphCoverage.percent}%`;
+  const deepReadCoverageValue = deepReadCoverage.percent === null ? '—' : `${deepReadCoverage.percent}%`;
+  const exactNumber = (value) => new Intl.NumberFormat(language === 'en' ? 'en-US' : 'zh-CN').format(value);
+  const coverageStageTitle = (label, metric) => {
+    if (!metric.known) return '';
+    if (metric.completed !== null && metric.total !== null) {
+      return `${label} ${exactNumber(metric.completed)}/${exactNumber(metric.total)}`;
+    }
+    return `${label} ${metric.percent}%`;
+  };
+  const graphCoverageTitle = [
+    copy.relationCoverageHint,
+    coverageStageTitle(copy.relationScanStage, graphCoverage.stages.relations),
+    coverageStageTitle(copy.manifestStage, graphCoverage.stages.manifests),
+    coverageStageTitle(copy.assignmentStage, graphCoverage.stages.assignments),
+    coverageStageTitle(copy.dependencyStage, graphCoverage.stages.dependencies),
+    graphCoverage.incomplete ? copy.graphIncomplete : graphCoverage.complete ? copy.graphComplete : copy.coverageUnknown,
+  ].filter(Boolean).join(' · ');
+  const coverageMetricTitle = (label, metric, hint) => {
+    const countText = metric.completed !== null && metric.total !== null
+      ? interpolate(copy.coverageCount, { done: exactNumber(metric.completed), total: exactNumber(metric.total) })
+      : copy.coverageUnknown;
+    return `${label}: ${countText} · ${hint}`;
+  };
   const breadcrumbTail = selectedEdge
     ? `${moduleById.get(selectedEdge.from)?.name || selectedEdge.from} → ${moduleById.get(selectedEdge.to)?.name || selectedEdge.to}`
     : selectedModule?.name;
@@ -978,9 +1026,26 @@ export default function ArchitectureOverview({
               <ProfileMetric icon={FileCode2} value={compactNumber(profileSources)} label={copy.sourceFiles} />
               <ProfileMetric icon={Boxes} value={compactNumber(modules.length)} label={copy.modules} />
               <ProfileMetric icon={GitBranch} value={compactNumber(edges.length)} label={copy.relations} />
-              {normalizedCoverage !== null && <ProfileMetric icon={ShieldCheck} value={`${normalizedCoverage}%`} label={copy.analysisCoverage} />}
+              <ProfileMetric
+                icon={ShieldCheck}
+                value={relationCoverageValue}
+                label={copy.relationCoverage}
+                title={`${copy.relationCoverage}: ${graphCoverageTitle}`}
+                tone={coverageSummary.relationIncomplete ? 'warning' : graphCoverage.complete ? 'complete' : 'neutral'}
+              />
+              <ProfileMetric
+                icon={Code2}
+                value={deepReadCoverageValue}
+                label={copy.deepReadCoverage}
+                title={coverageMetricTitle(copy.deepReadCoverage, deepReadCoverage, copy.deepReadCoverageHint)}
+                tone="neutral"
+              />
             </div>
-            {isTruncated && <GraphStatusPill tone="warning" title={copy.truncated}><AlertTriangle size={13} />{copy.analysisCoverage}</GraphStatusPill>}
+            {coverageSummary.relationIncomplete && (
+              <GraphStatusPill tone="warning" title={copy.relationIncomplete}>
+                <AlertTriangle size={13} />{copy.relationCoverage}
+              </GraphStatusPill>
+            )}
             <button
               className="architecture-batch-analyze"
               type="button"
@@ -1011,7 +1076,16 @@ export default function ArchitectureOverview({
             <span>{copy.architecture}</span>
             {breadcrumbTail && <><ChevronRight size={13} aria-hidden="true" /><strong>{breadcrumbTail}</strong></>}
           </nav>
-          {isTruncated && <p className="architecture-coverage-warning"><CircleDot size={13} aria-hidden="true" />{copy.truncated}</p>}
+          {coverageSummary.relationIncomplete ? (
+            <p className="architecture-coverage-message is-warning"><CircleDot size={13} aria-hidden="true" />{copy.relationIncomplete}</p>
+          ) : coverageSummary.deepReadIncomplete ? (
+            <p className="architecture-coverage-message is-neutral">
+              <Code2 size={13} aria-hidden="true" />
+              {interpolate(copy.deepReadPartial, {
+                percent: deepReadCoverage.percent === null ? copy.coverageIncomplete : `${deepReadCoverage.percent}%`,
+              })}
+            </p>
+          ) : null}
         </div>
 
         <div className="architecture-toolbar">

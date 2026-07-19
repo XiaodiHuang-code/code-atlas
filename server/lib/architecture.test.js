@@ -53,7 +53,7 @@ test('discovers workspace packages, assigns files to the deepest manifest, and a
 
   const index = buildArchitectureIndex(allFiles, codeFiles, dependencyGraph);
 
-  assert.equal(index.schemaVersion, 1);
+  assert.equal(index.schemaVersion, 4);
   assert.equal(index.fileToModule['packages/app/src/index.ts'], 'module:packages/app');
   assert.equal(
     index.fileToModule['packages/app/plugins/formatter/src/index.ts'],
@@ -188,12 +188,243 @@ test('reports missing and invalid manifests without losing their package boundar
     ratio: 0,
     invalid: 1,
     missingContent: 1,
+    skippedByResourceLimit: 0,
   });
   assert.equal(index.coverage.complete, false);
   assert.equal(index.profile.largeProject, true);
   assert.ok(index.profile.largeProjectReasons.some((reason) => reason.code === 'truncated-analysis'));
   assert.equal(index.diagnostics.invalidManifests[0].path, 'package.json');
   assert.deepEqual(index.diagnostics.missingManifestContents, ['packages/a/package.json']);
+});
+
+test('separates complete relationship scanning from sampled deep reading', () => {
+  const files = [
+    'packages/app/package.json',
+    'packages/app/src/index.ts',
+    'packages/core/package.json',
+    'packages/core/src/index.ts',
+  ];
+  const code = [
+    packageFile('packages/app/package.json', { name: '@atlas/app' }),
+    packageFile('packages/core/package.json', { name: '@atlas/core' }),
+    { path: 'packages/app/src/index.ts', content: "import core from '../../core/src/index'" },
+  ];
+  const graph = {
+    files: ['packages/app/src/index.ts', 'packages/core/src/index.ts'],
+    dependencies: {
+      'packages/app/src/index.ts': ['packages/core/src/index.ts'],
+      'packages/core/src/index.ts': [],
+    },
+    externalDependencies: {},
+    unresolvedImports: {},
+    stats: { truncated: false },
+  };
+
+  const index = buildArchitectureIndex(files, code, graph, {
+    relationScannedFiles: graph.files,
+    relationScanTruncated: false,
+    deepReadTruncated: true,
+  });
+
+  assert.deepEqual(index.coverage.relations, {
+    scanned: 2,
+    total: 2,
+    ratio: 1,
+    truncated: false,
+    missingSample: [],
+  });
+  assert.deepEqual(index.coverage.deepRead, {
+    analyzed: 1,
+    total: 2,
+    ratio: 0.5,
+    truncated: true,
+    missingSample: ['packages/core/src/index.ts'],
+  });
+  assert.deepEqual(index.coverage.source, index.coverage.deepRead);
+  assert.equal(index.coverage.complete, true);
+  assert.equal(index.profile.relationScannedSourceFileCount, 2);
+  assert.equal(index.profile.analyzedSourceFileCount, 1);
+  assert.equal(index.profile.truncated, false);
+  assert.equal(
+    index.modules.find((module) => module.id === 'module:packages/core').stats.relationScannedSourceFileCount,
+    1,
+  );
+});
+
+test('does not report a complete relation map when a local import is unresolved', () => {
+  const file = 'src/main.ts';
+  const index = buildArchitectureIndex(
+    [file],
+    [{ path: file, content: "import value from './missing';" }],
+    {
+      files: [file],
+      dependencies: { [file]: [] },
+      externalDependencies: {},
+      unresolvedImports: { [file]: ['./missing'] },
+      stats: { truncated: false },
+    },
+    { relationScannedFiles: [file], relationScanTruncated: false },
+  );
+
+  assert.equal(index.coverage.relations.ratio, 1);
+  assert.deepEqual(index.coverage.dependencies, {
+    assigned: 0,
+    resolved: 0,
+    unresolved: 1,
+    unresolvedImports: 1,
+    unresolvedWorkspaceDependencies: 0,
+    total: 1,
+    ratio: 0,
+  });
+  assert.equal(index.coverage.complete, false);
+  assert.equal(index.profile.unresolvedImportCount, 1);
+});
+
+test('bounds modules and module edges while exposing honest resource truncation', () => {
+  const manifests = [
+    packageFile('packages/a/package.json', { name: 'a' }),
+    packageFile('packages/b/package.json', { name: 'b' }),
+    packageFile('packages/c/package.json', { name: 'c' }),
+  ];
+  const moduleLimited = buildArchitectureIndex(
+    manifests.map((file) => file.path),
+    manifests,
+    { files: [], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+    { resourceLimits: { modules: 2 } },
+  );
+
+  assert.equal(moduleLimited.modules.length, 2);
+  assert.ok(moduleLimited.modules.some((module) => module.overflow));
+  assert.equal(moduleLimited.diagnostics.resourceLimits.moduleLimitExceeded, true);
+  assert.equal(moduleLimited.profile.resourceTruncated, true);
+  assert.equal(moduleLimited.coverage.complete, false);
+
+  const edgeLimited = buildArchitectureIndex(
+    ['package.json', ...manifests.map((file) => file.path)],
+    [
+      packageFile('package.json', { name: 'root', dependencies: { a: '*', b: '*', c: '*' } }),
+      ...manifests,
+    ],
+    { files: [], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+    { resourceLimits: { moduleEdges: 1 } },
+  );
+
+  assert.equal(edgeLimited.moduleEdges.length, 1);
+  assert.equal(edgeLimited.diagnostics.resourceLimits.moduleEdgesExceeded, true);
+  assert.equal(edgeLimited.coverage.complete, false);
+});
+
+test('preserves manifests first and reports an incomplete inventory when the file budget is reached', () => {
+  const files = ['packages/a/package.json', 'src/main.ts', 'zz-notes/readme.md'];
+  const index = buildArchitectureIndex(
+    files,
+    [
+      packageFile('packages/a/package.json', { name: 'a' }),
+      { path: 'src/main.ts', content: 'export const main = true' },
+    ],
+    {
+      files: ['src/main.ts'],
+      dependencies: { 'src/main.ts': [] },
+      externalDependencies: {},
+      unresolvedImports: {},
+      stats: { truncated: false },
+    },
+    {
+      relationScannedFiles: ['src/main.ts'],
+      resourceLimits: { files: 2 },
+    },
+  );
+
+  assert.equal(index.profile.fileCount, 3);
+  assert.equal(index.profile.selectedFileCount, 2);
+  assert.equal(index.profile.fileInventoryTruncated, true);
+  assert.equal(index.coverage.assignments.total, 3);
+  assert.equal(index.coverage.assignments.assigned, 2);
+  assert.equal(index.coverage.manifests.ratio, 1);
+  assert.equal(index.coverage.complete, false);
+  assert.equal(index.diagnostics.resourceLimits.fileLimitExceeded, true);
+  assert.equal(index.diagnostics.resourceLimits.omittedFileCount, 1);
+  assert.ok(index.modules.some((module) => module.manifestPath === 'packages/a/package.json'));
+});
+
+test('bounds workspace brace expansion and marks the architecture index incomplete', () => {
+  const explosivePattern = Array.from({ length: 25 }, () => '{a,b}').join('');
+  const index = buildArchitectureIndex(
+    ['package.json', 'packages/a/package.json'],
+    [
+      packageFile('package.json', { private: true, workspaces: [explosivePattern] }),
+      packageFile('packages/a/package.json', { name: 'a' }),
+    ],
+    { files: [], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+  );
+
+  assert.equal(index.profile.resourceTruncated, true);
+  assert.equal(index.coverage.complete, false);
+  assert.equal(index.diagnostics.resourceLimits.manifestStructureTruncatedCount, 1);
+});
+
+test('bounds workspace membership checks across the whole architecture index', () => {
+  const index = buildArchitectureIndex(
+    ['package.json', 'packages/a/package.json'],
+    [
+      packageFile('package.json', { private: true, workspaces: ['never-match', 'packages/*'] }),
+      packageFile('packages/a/package.json', { name: 'a' }),
+    ],
+    { files: [], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+    { resourceLimits: { workspaceMatchChecks: 1 } },
+  );
+
+  assert.equal(index.diagnostics.resourceLimits.workspaceMatchChecks, 1);
+  assert.equal(index.diagnostics.resourceLimits.workspaceMatchChecksExceeded, true);
+  assert.equal(index.profile.resourceTruncated, true);
+  assert.equal(index.coverage.complete, false);
+});
+
+test('bounds manifest bins and their duplicated entrypoint representation', () => {
+  const index = buildArchitectureIndex(
+    ['package.json'],
+    [packageFile('package.json', {
+      name: 'cli',
+      bin: { a: './a.js', b: './b.js', c: './c.js' },
+    })],
+    { files: [], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+    { resourceLimits: { manifestBins: 1 } },
+  );
+  const root = index.modules.find((module) => module.id === 'module:.');
+
+  assert.equal(root.publicApi.bins.length, 1);
+  assert.equal(root.entrypoints.filter((entry) => entry.kind === 'bin').length, 1);
+  assert.equal(index.diagnostics.resourceLimits.manifestBinsExceeded, true);
+  assert.equal(index.diagnostics.resourceLimits.droppedManifestBins, 2);
+  assert.equal(index.profile.resourceTruncated, true);
+  assert.equal(index.coverage.complete, false);
+});
+
+test('bounds manifest export targets across public API and entrypoints', () => {
+  const index = buildArchitectureIndex(
+    ['package.json'],
+    [packageFile('package.json', {
+      name: 'library',
+      exports: {
+        '.': ['./dist/a.js', './dist/b.js'],
+        './feature': './dist/feature.js',
+      },
+    })],
+    { files: [], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+    { resourceLimits: { manifestExportTargets: 1 } },
+  );
+  const root = index.modules.find((module) => module.id === 'module:.');
+  const publicTargetCount = root.publicApi.exports.reduce((sum, item) => sum + item.targets.length, 0);
+  const entrypointTargetCount = root.entrypoints
+    .filter((entry) => entry.kind === 'export')
+    .reduce((sum, item) => sum + item.targets.length, 0);
+
+  assert.equal(publicTargetCount, 1);
+  assert.equal(entrypointTargetCount, 1);
+  assert.equal(index.diagnostics.resourceLimits.manifestExportsExceeded, true);
+  assert.ok(index.diagnostics.resourceLimits.droppedManifestExportTargetsLowerBound >= 1);
+  assert.equal(index.profile.resourceTruncated, true);
+  assert.equal(index.coverage.complete, false);
 });
 
 test('does not guess an internal edge for duplicate package names', () => {
@@ -230,6 +461,134 @@ test('does not guess an internal edge for duplicate package names', () => {
     importEvidenceCount: 1,
     sampleFiles: ['src/main.ts'],
   }]);
+  assert.equal(index.coverage.complete, false);
+  assert.equal(index.profile.duplicatePackageNameCount, 1);
+});
+
+test('builds Go module boundaries and promotes cross-module imports into module edges', () => {
+  const files = [
+    'services/a/go.mod', 'services/a/main.go',
+    'services/b/go.mod', 'services/b/pkg/value.go',
+  ];
+  const index = buildArchitectureIndex(
+    files,
+    [
+      { path: 'services/a/go.mod', content: 'module example.com/a\n\nrequire example.com/b v0.0.0' },
+      { path: 'services/a/main.go', content: 'package main\nimport "example.com/b/pkg"' },
+      { path: 'services/b/go.mod', content: 'module example.com/b' },
+      { path: 'services/b/pkg/value.go', content: 'package pkg' },
+    ],
+    {
+      files: ['services/a/main.go', 'services/b/pkg/value.go'],
+      dependencies: {},
+      externalDependencies: { 'services/a/main.go': ['example.com/b/pkg'] },
+      unresolvedImports: {},
+      stats: { truncated: false },
+    },
+    { relationScannedFiles: ['services/a/main.go', 'services/b/pkg/value.go'] },
+  );
+
+  assert.equal(index.modules.find((module) => module.id === 'module:services/a').kind, 'go-module');
+  assert.equal(index.modules.find((module) => module.id === 'module:services/b').packageName, 'example.com/b');
+  assert.ok(index.moduleEdges.some((edge) => (
+    edge.from === 'module:services/a'
+      && edge.to === 'module:services/b'
+      && edge.types.includes('workspace-import')
+  )));
+  assert.equal(index.coverage.complete, true);
+});
+
+test('maps local Go replace directives onto the replacement module', () => {
+  const files = [
+    'services/a/go.mod', 'services/a/main.go',
+    'services/b/go.mod', 'services/b/pkg/value.go',
+  ];
+  const index = buildArchitectureIndex(
+    files,
+    [
+      {
+        path: 'services/a/go.mod',
+        content: [
+          'module example.com/a',
+          'require example.com/original v0.0.0',
+          'replace example.com/original => ../b',
+        ].join('\n'),
+      },
+      { path: 'services/a/main.go', content: 'package main\nimport "example.com/original/pkg"' },
+      { path: 'services/b/go.mod', content: 'module example.com/b' },
+      { path: 'services/b/pkg/value.go', content: 'package pkg' },
+    ],
+    {
+      files: ['services/a/main.go', 'services/b/pkg/value.go'],
+      dependencies: {},
+      externalDependencies: { 'services/a/main.go': ['example.com/original/pkg'] },
+      unresolvedImports: {},
+      stats: { truncated: false },
+    },
+    { relationScannedFiles: ['services/a/main.go', 'services/b/pkg/value.go'] },
+  );
+
+  const edge = index.moduleEdges.find((item) => (
+    item.from === 'module:services/a' && item.to === 'module:services/b'
+  ));
+  assert.ok(edge);
+  assert.ok(edge.types.includes('workspace-import'));
+  assert.ok(edge.evidence.some((item) => item.replacementPath === '../b'));
+  assert.equal(index.coverage.complete, true);
+});
+
+test('marks unsupported module manifests and missing workspace protocol targets incomplete', () => {
+  const unsupported = buildArchitectureIndex(
+    ['crates/a/Cargo.toml', 'crates/a/src/lib.rs'],
+    [{ path: 'crates/a/Cargo.toml', content: '[package]\nname = "a"' }, { path: 'crates/a/src/lib.rs', content: '' }],
+    { files: ['crates/a/src/lib.rs'], dependencies: {}, externalDependencies: {}, unresolvedImports: {}, stats: {} },
+  );
+  assert.equal(unsupported.profile.unsupportedModuleManifestCount, 1);
+  assert.equal(unsupported.coverage.complete, false);
+
+  const unsupportedCmake = buildArchitectureIndex(
+    [
+      'services/a/CMakeLists.txt', 'services/a/main.cpp',
+      'libs/b/CMakeLists.txt', 'libs/b/value.cpp',
+    ],
+    [
+      { path: 'services/a/CMakeLists.txt', content: 'add_subdirectory(../../libs/b)' },
+      { path: 'services/a/main.cpp', content: '' },
+      { path: 'libs/b/CMakeLists.txt', content: 'add_library(b value.cpp)' },
+      { path: 'libs/b/value.cpp', content: '' },
+    ],
+    {
+      files: ['services/a/main.cpp', 'libs/b/value.cpp'],
+      dependencies: {},
+      externalDependencies: {},
+      unresolvedImports: {},
+      stats: {},
+    },
+    { relationScannedFiles: ['services/a/main.cpp', 'libs/b/value.cpp'] },
+  );
+  assert.equal(unsupportedCmake.profile.unsupportedModuleManifestCount, 2);
+  assert.deepEqual(
+    unsupportedCmake.diagnostics.unsupportedModuleManifests,
+    ['libs/b/CMakeLists.txt', 'services/a/CMakeLists.txt'],
+  );
+  assert.equal(unsupportedCmake.coverage.complete, false);
+
+  const missingWorkspace = buildArchitectureIndex(
+    ['package.json', 'src/main.ts'],
+    [
+      packageFile('package.json', { name: 'app', dependencies: { '@demo/core': 'workspace:*' } }),
+      { path: 'src/main.ts', content: "import '@demo/core';" },
+    ],
+    {
+      files: ['src/main.ts'],
+      dependencies: {},
+      externalDependencies: { 'src/main.ts': ['@demo/core'] },
+      unresolvedImports: {},
+      stats: {},
+    },
+  );
+  assert.equal(missingWorkspace.coverage.dependencies.unresolvedWorkspaceDependencies, 1);
+  assert.equal(missingWorkspace.coverage.complete, false);
 });
 
 test('recommends architecture mode at the inclusive eight-module boundary', () => {
@@ -345,6 +704,21 @@ test('marks strongly connected components and self-loops as cycles', () => {
     size: 1,
     moduleIds: ['module:self'],
   });
+});
+
+test('bounds repeated cycle-member samples for a large strongly connected component', () => {
+  const moduleIds = Array.from({ length: 40 }, (_, index) => `module:${String(index).padStart(2, '0')}`);
+  const edges = moduleIds.map((from, index) => ({
+    from,
+    to: moduleIds[(index + 1) % moduleIds.length],
+    evidenceCount: 1,
+    counts: { file: 1 },
+  }));
+  const positions = analyzeModulePositions(moduleIds, edges);
+
+  assert.equal(positions[moduleIds[0]].cycle.size, 40);
+  assert.equal(positions[moduleIds[0]].cycle.moduleIds.length, 32);
+  assert.equal(positions[moduleIds[0]].cycle.truncated, true);
 });
 
 test('module position output is stable for reordered nodes and edges and ignores unknown endpoints', () => {

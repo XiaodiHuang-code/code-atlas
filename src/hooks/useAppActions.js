@@ -8,12 +8,20 @@ import { generateCallTree, isSymbolSource } from '../../shared/analysis/symbolGr
 import { prepareLocalDirectory, prepareLocalZip } from '../lib/localProject';
 import { readPreparedLocalFile, readPreparedLocalFiles } from '../lib/localProjectSourceRegistry';
 import {
+  architectureIndexNeedsRelationRefresh,
   effectiveProjectMode,
   projectArchitectureIndex,
   scopeDependencyGraph,
   selectModuleAnalysisPaths,
 } from '../lib/architectureView';
-import { getProjectCache, localProjectCacheKey, projectCacheKeyForRepo, saveProjectCache } from '../lib/projectCache';
+import {
+  getProjectCache,
+  isProjectSnapshotCompatible,
+  localProjectCacheKey,
+  PROJECT_SNAPSHOT_SCHEMA_VERSION,
+  projectCacheKeyForRepo,
+  saveProjectCache,
+} from '../lib/projectCache';
 import { createProjectLoader } from './useProjectLoader';
 import { useI18n } from '../i18n';
 import {
@@ -690,13 +698,19 @@ export function useAppActions(s) {
     setShowTour: s.setShowTour, setTourStep: s.setTourStep, resetProjectState,
   });
 
-  const restoreCachedProject = (cached, fallbackRepo, analysisPreference) => {
+  const restoreCachedProject = (cached, fallbackRepo, analysisPreference, options = {}) => {
     const snapshot = cached?.snapshot;
     if (!snapshot) return false;
     const restoredRepo = snapshot.selectedRepo || fallbackRepo;
     const requestedPreference = analysisPreference || restoredRepo?.analysisPreference || 'auto';
+    const expectedAnalysisMode = options.expectedAnalysisMode
+      || (requestedPreference === 'architecture' || requestedPreference === 'standard' ? requestedPreference : null);
+    if (!options.allowLegacySnapshot
+      && !isProjectSnapshotCompatible(snapshot, { analysisMode: expectedAnalysisMode })) return false;
     const cachedArchitectureIndex = projectArchitectureIndex(snapshot.repoData, snapshot.fileOverviewData);
     if (requestedPreference === 'architecture' && !cachedArchitectureIndex) return false;
+    if (options.requireCurrentRelationScan
+      && architectureIndexNeedsRelationRefresh(cachedArchitectureIndex)) return false;
     const migratedReview = migrateReviewState(snapshot, { restoredAt: new Date().toISOString() });
     resetProjectState();
     s.setLoading(false);
@@ -743,7 +757,7 @@ export function useAppActions(s) {
     try {
       const cached = await getProjectCache(cacheKey);
       if (projectLoadRequestSequenceRef.current !== cacheRequestId) return;
-      if (restoreCachedProject(cached, selected, analysisPreference)) return;
+      if (restoreCachedProject(cached, selected, analysisPreference, { requireCurrentRelationScan: true })) return;
     } catch (error) {
       if (projectLoadRequestSequenceRef.current !== cacheRequestId) return;
       console.warn('读取 GitHub 项目本地缓存失败，将重新获取:', error.message);
@@ -760,7 +774,12 @@ export function useAppActions(s) {
 
   const handleOpenCachedProject = async (record) => {
     const cached = await getProjectCache(record?.id);
-    if (!restoreCachedProject(cached, null)) throw new Error(t('cacheOpenFailed'));
+    // Explicitly opening a saved project is the only path where a legacy snapshot
+    // may have no original local File handles left to rescan. Keep it viewable;
+    // its legacy coverage adapter still marks the architecture graph as partial.
+    if (!restoreCachedProject(cached, null, null, { allowLegacySnapshot: true })) {
+      throw new Error(t('cacheOpenFailed'));
+    }
     s.setShowHomePage(false);
     s.setSelectedSearchRepo(null);
     s.setError('');
@@ -783,7 +802,10 @@ export function useAppActions(s) {
       const cacheKey = localProjectCacheKey(prepared.fingerprint);
       try {
         const cached = await getProjectCache(cacheKey);
-        if (restoreCachedProject(cached, null, analysisMode)) return;
+        if (restoreCachedProject(cached, null, analysisMode, {
+          requireCurrentRelationScan: true,
+          expectedAnalysisMode: prepared.analysisMode,
+        })) return;
       } catch (error) {
         console.warn('读取本地项目缓存失败，将重新分析:', error.message);
       }
@@ -849,7 +871,7 @@ export function useAppActions(s) {
         source: s.selectedRepo.isLocal ? 'local' : 'github',
         fileCount: s.repoData.allFiles?.length || 0,
         snapshot: {
-          snapshotSchemaVersion: 3,
+          snapshotSchemaVersion: PROJECT_SNAPSHOT_SCHEMA_VERSION,
           selectedRepo: s.selectedRepo,
           repoData: s.repoData,
           codeFiles: s.codeFiles,
@@ -1099,27 +1121,58 @@ export function useAppActions(s) {
     const paths = selectModuleAnalysisPaths(index, module, { maxFiles: 14 });
     const owner = s.selectedRepo?.owner?.login || s.selectedRepo?.full_name?.split('/')[0];
     const repository = s.selectedRepo?.name || s.selectedRepo?.full_name?.split('/')[1];
-    const loaded = await Promise.all(paths.map(async (path) => {
-      if (signal.aborted) return null;
-      const cached = fileContentsRef.current[path];
-      if (typeof cached === 'string' && !/^(?:\/\/|#)\s*加载/.test(cached)) {
-        return { path, content: cached, cached: true };
+    let loaded;
+    if (s.selectedRepo?.isLocal) {
+      if (signal.aborted) return { sourceFiles: [] };
+      const cachedByPath = new Map();
+      const missingPaths = [];
+      for (const path of paths) {
+        const cached = fileContentsRef.current[path];
+        if (typeof cached === 'string' && !/^(?:\/\/|#)\s*加载/.test(cached)) {
+          cachedByPath.set(path, cached);
+        } else {
+          missingPaths.push(path);
+        }
       }
-      try {
-        const content = s.selectedRepo?.isLocal
-          ? await readPreparedLocalFile(s.repoData?.localFingerprint, path, {
-            maxFileBytes: 320 * 1024,
-            cache: false,
-          })
-          : await getFileContent(owner, repository, path, s.repoData?.defaultBranch, signal);
-        return typeof content === 'string'
-          ? { path, content, cached: false }
-          : { path, error: '服务未返回文本内容' };
-      } catch (error) {
-        if (error?.name === 'AbortError') throw error;
-        return { path, error: error?.message || '读取失败' };
-      }
-    }));
+      const batch = missingPaths.length
+        ? await readPreparedLocalFiles(s.repoData?.localFingerprint, missingPaths, {
+          maxFiles: missingPaths.length,
+          maxFileBytes: 320 * 1024,
+          maxTotalBytes: Math.max(1, missingPaths.length) * 320 * 1024,
+          cache: false,
+        })
+        : { textFiles: [], failedFiles: [], truncated: false };
+      if (signal.aborted) return { sourceFiles: [] };
+      const batchByPath = new Map(batch.textFiles.map((file) => [file.path, file.content]));
+      const batchFailures = new Set(batch.failedFiles || []);
+      loaded = paths.map((path) => {
+        if (cachedByPath.has(path)) return { path, content: cachedByPath.get(path), cached: true };
+        if (batchByPath.has(path)) return { path, content: batchByPath.get(path), cached: false };
+        return {
+          path,
+          error: batchFailures.has(path)
+            ? '文件未保存在当前会话中，或属于敏感/二进制/超大文件'
+            : batch.truncated ? '模块分析读取预算不足' : '服务未返回文本内容',
+        };
+      });
+    } else {
+      loaded = await Promise.all(paths.map(async (path) => {
+        if (signal.aborted) return null;
+        const cached = fileContentsRef.current[path];
+        if (typeof cached === 'string' && !/^(?:\/\/|#)\s*加载/.test(cached)) {
+          return { path, content: cached, cached: true };
+        }
+        try {
+          const content = await getFileContent(owner, repository, path, s.repoData?.defaultBranch, signal);
+          return typeof content === 'string'
+            ? { path, content, cached: false }
+            : { path, error: '服务未返回文本内容' };
+        } catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          return { path, error: error?.message || '读取失败' };
+        }
+      }));
+    }
 
     const failures = loaded.filter((file) => file?.error);
     if (failures.length) {
@@ -1180,6 +1233,8 @@ export function useAppActions(s) {
         module: canonicalModule,
         modules: index.modules || [],
         moduleEdges: index.moduleEdges || index.edges || [],
+        architectureCoverage: index.coverage || {},
+        architectureProfile: index.profile || {},
         sourceFiles,
         modelOverride: options.modelOverride || undefined,
         force: options.force !== false,

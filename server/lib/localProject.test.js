@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { zipSync, strToU8 } from 'fflate';
 import { analyzeLocalModule, analyzeLocalProject } from './localProject.js';
 import { prepareLocalDirectory, prepareLocalZip, profileLocalProject } from '../../src/lib/localProject.js';
+import { readPreparedLocalFile, readPreparedLocalFiles } from '../../src/lib/localProjectSourceRegistry.js';
 
 function fakeFile(name, content, relativePath = name) {
   const bytes = typeof content === 'string' ? strToU8(content) : content;
@@ -12,6 +13,9 @@ function fakeFile(name, content, relativePath = name) {
     webkitRelativePath: relativePath,
     async arrayBuffer() {
       return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    },
+    stream() {
+      return new Blob([bytes]).stream();
     },
   };
 }
@@ -39,6 +43,19 @@ test('imports a local directory while preserving its tree and skipping secrets',
   assert.ok(result.coreFiles.includes('main.ts'));
 });
 
+test('local fingerprints bind the effective analysis mode and remain stable for reordered input', async () => {
+  const files = [
+    fakeFile('main.ts', "import './helper';", 'cache-demo/src/main.ts'),
+    fakeFile('helper.ts', 'export const helper = true;', 'cache-demo/src/helper.ts'),
+  ];
+  const architecture = await prepareLocalDirectory(files, { analysisMode: 'architecture' });
+  const architectureReordered = await prepareLocalDirectory([...files].reverse(), { analysisMode: 'architecture' });
+  const standard = await prepareLocalDirectory(files, { analysisMode: 'standard' });
+
+  assert.equal(architecture.fingerprint, architectureReordered.fingerprint);
+  assert.notEqual(architecture.fingerprint, standard.fingerprint);
+});
+
 test('imports a ZIP project and strips its explicit root folder', async () => {
   const bytes = zipSync({
     'zip-demo/': new Uint8Array(),
@@ -56,6 +73,78 @@ test('imports a ZIP project and strips its explicit root folder', async () => {
   assert.equal(result.dependencyGraph.stats.analyzedFileCount, 2);
 });
 
+test('streams ZIP imports and reopens one entry without retaining an inflated archive map', async () => {
+  const bytes = zipSync({
+    'streamed/src/main.ts': strToU8("import './helper';"),
+    'streamed/src/helper.ts': strToU8('export const helper = true;'),
+    'streamed/README.md': strToU8('# Streamed'),
+  });
+  const file = fakeFile('streamed.zip', bytes);
+  let streamCalls = 0;
+  file.arrayBuffer = async () => { throw new Error('ZIP import must not materialize the archive'); };
+  const originalStream = file.stream;
+  file.stream = () => {
+    streamCalls += 1;
+    return originalStream();
+  };
+
+  const prepared = await prepareLocalZip(file, { analysisMode: 'architecture' });
+  assert.equal(streamCalls, 2);
+  assert.deepEqual(prepared.dependencyScans.find((scan) => scan.path === 'src/main.ts')?.imports, [
+    { kind: 'module', specifier: './helper' },
+  ]);
+
+  const reopened = await readPreparedLocalFile(prepared.fingerprint, 'src/helper.ts');
+  assert.equal(reopened, 'export const helper = true;');
+  assert.equal(streamCalls, 3);
+
+  const batch = await readPreparedLocalFiles(prepared.fingerprint, ['src/main.ts', 'README.md'], {
+    maxFiles: 2,
+    maxTotalBytes: 1024,
+  });
+  assert.deepEqual(batch.textFiles, [
+    { path: 'src/main.ts', content: "import './helper';" },
+    { path: 'README.md', content: '# Streamed' },
+  ]);
+  assert.deepEqual(batch.failedFiles, []);
+  assert.equal(streamCalls, 4, 'two requested ZIP entries must share one archive traversal');
+});
+
+test('prioritizes manifests and source over earlier ZIP documentation', async () => {
+  const documentation = strToU8(`documentation:${'x'.repeat(300 * 1024 - 32)}`);
+  const archive = {};
+  for (let index = 0; index < 42; index += 1) archive[`priority/docs/${index}.md`] = documentation;
+  archive['priority/package.json'] = strToU8('{"name":"priority"}');
+  archive['priority/src/main.ts'] = strToU8('export const main = true;');
+  const prepared = await prepareLocalZip(fakeFile('priority.zip', zipSync(archive)), {
+    analysisMode: 'architecture',
+  });
+
+  assert.ok(prepared.textFiles.some((entry) => entry.path === 'package.json'));
+  assert.ok(prepared.textFiles.some((entry) => entry.path === 'src/main.ts'));
+  assert.equal(prepared.importSummary.relations.complete, true);
+  assert.equal(prepared.importSummary.deepRead.truncated, false);
+});
+
+test('prioritizes manifests and source over excessive directory documentation', async () => {
+  const documentation = Array.from({ length: 1800 }, (_, index) => fakeFile(
+    'README.md',
+    `documentation ${index}`,
+    `priority-directory/docs/${String(index).padStart(4, '0')}/README.md`,
+  ));
+  const prepared = await prepareLocalDirectory([
+    ...documentation,
+    fakeFile('package.json', '{"name":"priority-directory"}', 'priority-directory/package.json'),
+    fakeFile('main.ts', 'export const main = true;', 'priority-directory/src/main.ts'),
+  ], { analysisMode: 'architecture' });
+
+  assert.equal(prepared.textFiles.length, 1800);
+  assert.ok(prepared.textFiles.some((entry) => entry.path === 'package.json'));
+  assert.ok(prepared.textFiles.some((entry) => entry.path === 'src/main.ts'));
+  assert.equal(prepared.importSummary.relations.complete, true);
+  assert.equal(prepared.importSummary.deepRead.analyzed, 1);
+});
+
 test('does not treat ZIP entries skipped by the extraction budget as empty source files', async () => {
   const source = strToU8(`export const value = "${'x'.repeat(400 * 1024 - 64)}";`);
   const archiveEntries = Object.fromEntries(Array.from({ length: 165 }, (_, index) => [
@@ -69,6 +158,68 @@ test('does not treat ZIP entries skipped by the extraction budget as empty sourc
   assert.ok(prepared.importSummary.skippedBudget > 0);
   assert.ok(prepared.textFiles.length > 0);
   assert.ok(prepared.textFiles.every((entry) => entry.content.length > 0));
+  assert.equal(prepared.importSummary.relations.analyzed, 165);
+  assert.equal(prepared.importSummary.deepRead.truncated, true);
+});
+
+test('scans every architecture source relation while retaining only the deep-read sample', async () => {
+  const files = Array.from({ length: 1801 }, (_, index) => {
+    const name = `file-${String(index).padStart(4, '0')}.ts`;
+    const content = index === 1800 ? "import './file-0000';" : `export const value${index} = ${index};`;
+    return fakeFile(name, content, `large/src/${name}`);
+  });
+  const prepared = await prepareLocalDirectory(files, { analysisMode: 'architecture' });
+
+  assert.equal(prepared.textFiles.length, 1800);
+  assert.equal(prepared.dependencyScans.length, 1801);
+  assert.equal(prepared.importSummary.relations.complete, true);
+  assert.equal(prepared.importSummary.deepRead.complete, false);
+  assert.ok(!prepared.textFiles.some((file) => file.path === 'src/file-1800.ts'));
+
+  const result = analyzeLocalProject(prepared);
+  assert.deepEqual(result.dependencyGraph.dependencies['src/file-1800.ts'], []);
+  assert.equal(result.dependencyGraph.stats.analyzedFileCount, 1800);
+  assert.equal(result.dependencyGraph.stats.relationScannedFileCount, 1801);
+  assert.equal(result.dependencyGraph.coverage.relations.analyzed, 1801);
+  assert.equal(result.dependencyGraph.coverage.relations.complete, true);
+  assert.equal(result.dependencyGraph.coverage.deepRead.analyzed, 1800);
+  assert.equal(result.architectureIndex.profile.fileEdgeCount, 1);
+  assert.equal(result.architectureIndex.coverage.relations.scanned, 1801);
+  assert.equal(result.architectureIndex.coverage.relations.truncated, false);
+
+  const changedScanOnlyFiles = files.map((file, index) => index === 1800
+    ? fakeFile('file-1800.ts', "import './file-0001';", 'large/src/file-1800.ts')
+    : file);
+  const changed = await prepareLocalDirectory(changedScanOnlyFiles, { analysisMode: 'architecture' });
+  assert.notEqual(prepared.fingerprint, changed.fingerprint);
+});
+
+test('uses retained local source as a relation fallback for a truncated compact scan', () => {
+  const result = analyzeLocalProject({
+    projectName: 'scan-fallback',
+    allFiles: [
+      'packages/a/package.json',
+      'packages/a/src/index.ts',
+      'packages/b/package.json',
+      'packages/b/src/index.ts',
+    ],
+    textFiles: [
+      { path: 'packages/a/package.json', content: '{"name":"a"}' },
+      { path: 'packages/a/src/index.ts', content: "import '../../../packages/b/src/index';" },
+      { path: 'packages/b/package.json', content: '{"name":"b"}' },
+      { path: 'packages/b/src/index.ts', content: 'export const b = true;' },
+    ],
+    dependencyScans: [
+      { path: 'packages/a/src/index.ts', imports: [], truncated: true },
+      { path: 'packages/b/src/index.ts', imports: [] },
+    ],
+    analysisMode: 'architecture',
+  });
+
+  assert.ok(result.architectureIndex.moduleEdges.some((edge) => (
+    edge.from === 'module:packages/a' && edge.to === 'module:packages/b'
+  )));
+  assert.equal(result.architectureIndex.coverage.complete, false);
 });
 
 test('rejects ZIP path traversal and server-side paths outside the project', async () => {
@@ -79,6 +230,12 @@ test('rejects ZIP path traversal and server-side paths outside the project', asy
     allFiles: ['../escape.py'],
     textFiles: [{ path: '../escape.py', content: 'print(1)' }],
   }), /路径穿越/);
+  assert.throws(() => analyzeLocalProject({
+    projectName: 'bad-scan',
+    allFiles: ['src/main.ts'],
+    textFiles: [{ path: 'src/main.ts', content: 'export {}' }],
+    dependencyScans: [{ path: 'src/main.ts', imports: [{ kind: 'module', specifier: 'bad\npath' }] }],
+  }), /依赖声明路径不正确/);
 });
 
 test('large local inventories switch to architecture mode instead of failing at 3000 files', () => {

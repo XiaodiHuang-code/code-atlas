@@ -17,7 +17,14 @@ function requestPayload(overrides = {}) {
     kind: 'workspace-package',
     manifestPath: 'apps/web/package.json',
     files: ['apps/web/package.json', 'apps/web/src/main.ts', 'apps/web/src/view.ts'],
-    stats: { fileCount: 3, sourceFileCount: 2, incomingModuleCount: 0, outgoingModuleCount: 1 },
+    stats: {
+      fileCount: 3,
+      sourceFileCount: 2,
+      relationScannedSourceFileCount: 2,
+      analyzedSourceFileCount: 1,
+      incomingModuleCount: 0,
+      outgoingModuleCount: 1,
+    },
     boundary: { strategy: 'manifest', confidence: 1, evidence: ['apps/web/package.json'] },
     entrypoints: [{ kind: 'export', name: '.', targets: ['./src/main.ts'] }],
     publicApi: { exports: [{ name: '.', targets: ['./src/main.ts'] }], bins: [] },
@@ -31,7 +38,14 @@ function requestPayload(overrides = {}) {
     kind: 'workspace-package',
     manifestPath: 'packages/core/package.json',
     files: ['packages/core/package.json', 'packages/core/src/index.ts'],
-    stats: { fileCount: 2, sourceFileCount: 1, incomingModuleCount: 1, outgoingModuleCount: 0 },
+    stats: {
+      fileCount: 2,
+      sourceFileCount: 1,
+      relationScannedSourceFileCount: 1,
+      analyzedSourceFileCount: 1,
+      incomingModuleCount: 1,
+      outgoingModuleCount: 0,
+    },
   };
   return {
     repoName: 'demo',
@@ -104,8 +118,38 @@ test('normalizes a bounded module context from verified graph facts', () => {
   assert.ok(input.sourceFiles.some((file) => file.path === 'apps/web/package.json'));
   assert.ok(input.sourceFiles.some((file) => file.path === 'apps/web/src/main.ts'));
   assert.match(buildModuleOverviewPrompt(input), /不得新增、删除、反转或改写依赖/);
+  assert.match(buildModuleOverviewPrompt(input), /动态加载、反射和生成代码的依赖仍可能未出现/);
   assert.match(buildModuleOverviewPrompt(input), /edge:web-core/);
   assert.match(buildModuleOverviewPrompt(input), /"primaryRole":"entry"/);
+  assert.equal(input.graphStats.relationCoverage, 1);
+  assert.equal(input.graphStats.deepReadCoverage, 2 / 3);
+  assert.equal(input.graphStats.relationScanComplete, true);
+  assert.equal(input.graphStats.graphContextComplete, true);
+});
+
+test('tells the model not to infer missing edges from partial relation coverage', () => {
+  const payload = requestPayload();
+  payload.modules[1].stats.relationScannedSourceFileCount = 0;
+  payload.module = payload.modules[0];
+  const input = normalizeModuleOverviewInput(payload);
+
+  assert.equal(input.graphStats.relationScanComplete, false);
+  assert.equal(input.graphStats.graphContextComplete, false);
+  assert.match(buildModuleOverviewPrompt(input), /不能把“没有某条边”当成“不存在依赖”的证据/);
+});
+
+test('treats repository-tree truncation as partial AI graph context', () => {
+  const input = normalizeModuleOverviewInput(requestPayload({
+    architectureCoverage: {
+      complete: false,
+      relations: { scanned: 3, total: 3, truncated: false },
+    },
+    architectureProfile: { truncated: true },
+  }));
+
+  assert.equal(input.graphStats.relationScannedSourceFileCount, 3);
+  assert.equal(input.graphStats.relationScanComplete, false);
+  assert.equal(input.graphStats.graphContextComplete, false);
 });
 
 test('rejects dependency evidence that contradicts module file ownership', () => {

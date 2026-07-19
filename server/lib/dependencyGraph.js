@@ -1,4 +1,9 @@
 import path from 'path';
+import {
+  dependencyLanguage as scannedDependencyLanguage,
+  extractDependencyImports,
+  isDependencySourcePath,
+} from '../../shared/analysis/dependencyScanner.js';
 
 const posix = path.posix;
 
@@ -23,150 +28,168 @@ const LANGUAGE_BY_EXT = new Map([
 ]);
 
 const RESOLVE_EXTENSIONS = [...LANGUAGE_BY_EXT.keys(), '.json'];
-const IGNORED_SEGMENTS = new Set([
-  'node_modules', 'vendor', 'vendors', 'dist', 'build', 'coverage', '.next', '.nuxt',
-  '.git', '.venv', 'venv', '__pycache__', 'target', 'out', 'generated',
-]);
+const MAX_TYPESCRIPT_CONFIGS = 1_000;
+const MAX_TYPESCRIPT_ALIASES = 10_000;
+const MAX_TYPESCRIPT_ALIAS_TARGETS = 16;
+const MAX_TYPESCRIPT_ALIAS_LENGTH = 500;
 
 function normalizePath(filePath) {
   return filePath.replaceAll('\\', '/').replace(/^\.\//, '');
 }
 
 export function dependencyLanguage(filePath) {
-  return LANGUAGE_BY_EXT.get(posix.extname(filePath).toLowerCase()) || null;
+  return scannedDependencyLanguage(filePath);
 }
 
 export function isDependencySource(filePath) {
-  const normalized = normalizePath(filePath);
-  if (!dependencyLanguage(normalized)) return false;
-  if (normalized.split('/').some((part) => IGNORED_SEGMENTS.has(part))) return false;
-  if (/\.(?:min|bundle|generated)\.(?:js|css)$/i.test(normalized)) return false;
-  if (/\.(?:lock|map)$/i.test(normalized)) return false;
-  return true;
+  return isDependencySourcePath(normalizePath(filePath));
 }
 
-function addMatches(result, content, regex, kind) {
-  for (const match of content.matchAll(regex)) {
-    const specifier = match[1] || match[2];
-    if (specifier) result.push({ kind, specifier: specifier.trim() });
-  }
-}
-
-function extractPython(content) {
-  const result = [];
-  for (const rawLine of content.split('\n')) {
-    const line = rawLine.trim();
-    let match = line.match(/^from\s+([.]*)([\w.]*)\s+import\s+(.+?)(?:\s+#.*)?$/);
-    if (match) {
-      result.push({
-        kind: match[1] ? 'python-relative' : 'python-absolute',
-        level: match[1].length,
-        specifier: match[2],
-        names: match[3].replace(/[()]/g, '').split(',').map((name) => name.trim().split(/\s+as\s+/)[0]).filter(Boolean),
-      });
+function parseJsonConfig(content) {
+  let withoutComments = '';
+  let inString = false;
+  let escaped = false;
+  let lineComment = false;
+  let blockComment = false;
+  for (let index = 0; index < content.length; index += 1) {
+    const character = content[index];
+    const next = content[index + 1];
+    if (lineComment) {
+      if (character === '\n') { lineComment = false; withoutComments += character; }
       continue;
     }
-    match = line.match(/^import\s+(.+?)(?:\s+#.*)?$/);
-    if (match) {
-      for (const name of match[1].split(',')) {
-        const specifier = name.trim().split(/\s+as\s+/)[0];
-        if (specifier) result.push({ kind: 'python-absolute', level: 0, specifier, names: [] });
+    if (blockComment) {
+      if (character === '*' && next === '/') { blockComment = false; index += 1; }
+      continue;
+    }
+    if (inString) {
+      withoutComments += character;
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') { inString = true; withoutComments += character; continue; }
+    if (character === '/' && next === '/') { lineComment = true; index += 1; continue; }
+    if (character === '/' && next === '*') { blockComment = true; index += 1; continue; }
+    withoutComments += character;
+  }
+
+  let normalized = '';
+  inString = false;
+  escaped = false;
+  for (let index = 0; index < withoutComments.length; index += 1) {
+    const character = withoutComments[index];
+    if (inString) {
+      normalized += character;
+      if (escaped) escaped = false;
+      else if (character === '\\') escaped = true;
+      else if (character === '"') inString = false;
+      continue;
+    }
+    if (character === '"') { inString = true; normalized += character; continue; }
+    if (character === ',') {
+      let cursor = index + 1;
+      while (/\s/.test(withoutComments[cursor] || '')) cursor += 1;
+      if (withoutComments[cursor] === '}' || withoutComments[cursor] === ']') continue;
+    }
+    normalized += character;
+  }
+  return JSON.parse(normalized.replace(/^\uFEFF/, ''));
+}
+
+function buildTypeScriptConfigMap(allPaths, contentByPath) {
+  const configPaths = allPaths
+    .filter((filePath) => /(?:^|\/)(?:tsconfig|jsconfig)\.json$/.test(filePath))
+    .sort((left, right) => {
+      const leftRank = posix.basename(left) === 'tsconfig.json' ? 0 : 1;
+      const rightRank = posix.basename(right) === 'tsconfig.json' ? 0 : 1;
+      return leftRank - rightRank || left.localeCompare(right);
+    });
+  const byRoot = new Map();
+  let truncated = configPaths.length > MAX_TYPESCRIPT_CONFIGS;
+  let aliasCount = 0;
+  const issues = [];
+  const issue = (path, reason) => {
+    if (issues.length < 100) issues.push({ path, reason });
+  };
+  for (const configPath of configPaths.slice(0, MAX_TYPESCRIPT_CONFIGS)) {
+    const root = posix.dirname(configPath);
+    if (byRoot.has(root)) continue;
+    if (!contentByPath.has(configPath)) { truncated = true; issue(configPath, 'missing-content'); continue; }
+    try {
+      const config = parseJsonConfig(contentByPath.get(configPath));
+      if (config?.extends) { truncated = true; issue(configPath, 'extends-not-resolved'); }
+      if (Array.isArray(config?.references) && config.references.length) {
+        truncated = true;
+        issue(configPath, 'project-references-not-resolved');
       }
+      const compilerOptions = config?.compilerOptions && typeof config.compilerOptions === 'object'
+        ? config.compilerOptions
+        : {};
+      if (typeof compilerOptions.baseUrl === 'string' && compilerOptions.baseUrl.length > MAX_TYPESCRIPT_ALIAS_LENGTH) {
+        truncated = true;
+        issue(configPath, 'base-url-too-long');
+      }
+      const baseUrl = typeof compilerOptions.baseUrl === 'string' && compilerOptions.baseUrl.length <= MAX_TYPESCRIPT_ALIAS_LENGTH
+        ? compilerOptions.baseUrl
+        : '';
+      const baseRoot = posix.normalize([root === '.' ? '' : root, baseUrl].filter(Boolean).join('/') || '.');
+      const rawPaths = compilerOptions.paths && typeof compilerOptions.paths === 'object' && !Array.isArray(compilerOptions.paths)
+        ? compilerOptions.paths
+        : {};
+      const aliases = [];
+      for (const pattern of Object.keys(rawPaths).sort()) {
+        if (aliasCount >= MAX_TYPESCRIPT_ALIASES) { truncated = true; break; }
+        const targets = rawPaths[pattern];
+        if (typeof pattern !== 'string' || pattern.length > MAX_TYPESCRIPT_ALIAS_LENGTH
+          || !Array.isArray(targets) || pattern.split('*').length > 2) {
+          truncated = true;
+          continue;
+        }
+        const retainedTargets = targets
+          .filter((target) => typeof target === 'string' && target.length <= MAX_TYPESCRIPT_ALIAS_LENGTH)
+          .slice(0, MAX_TYPESCRIPT_ALIAS_TARGETS);
+        if (retainedTargets.length < targets.length) truncated = true;
+        if (!retainedTargets.length) continue;
+        const star = pattern.indexOf('*');
+        aliases.push({
+          pattern,
+          prefix: star < 0 ? pattern : pattern.slice(0, star),
+          suffix: star < 0 ? '' : pattern.slice(star + 1),
+          wildcard: star >= 0,
+          targets: retainedTargets,
+        });
+        aliasCount += 1;
+      }
+      // TypeScript chooses exact keys first, then the wildcard pattern with the
+      // longest literal prefix before `*`. Stable suffix/name tie-breakers keep
+      // the resolver deterministic without changing that specificity rule.
+      aliases.sort((left, right) => (
+        Number(left.wildcard) - Number(right.wildcard)
+        || right.prefix.length - left.prefix.length
+        || right.suffix.length - left.suffix.length
+        || left.pattern.localeCompare(right.pattern)
+      ));
+      byRoot.set(root, {
+        path: configPath,
+        root,
+        baseRoot,
+        baseUrlConfigured: typeof compilerOptions.baseUrl === 'string',
+        aliases,
+      });
+    } catch {
+      truncated = true;
+      issue(configPath, 'invalid-jsonc');
     }
   }
-  return result;
+  return { byRoot, truncated, configCount: byRoot.size, aliasCount, issues };
 }
 
-function extractJavaScript(content) {
-  const result = [];
-  addMatches(result, content, /(?:import|export)\s+(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g, 'module');
-  addMatches(result, content, /(?:require|import)\s*\(\s*["']([^"']+)["']\s*\)/g, 'module');
-  return result;
-}
-
-function extractGo(content) {
-  const result = [];
-  const block = content.match(/import\s*\(([\s\S]*?)\)/m)?.[1] || '';
-  addMatches(result, block, /(?:[\w.]+\s+)?["']([^"']+)["']/g, 'go');
-  addMatches(result, content, /^import\s+(?:[\w.]+\s+)?["']([^"']+)["']/gm, 'go');
-  return result;
-}
-
-function extractRust(content) {
-  const result = [];
-  addMatches(result, content, /^\s*use\s+([^;]+);/gm, 'rust-use');
-  addMatches(result, content, /^\s*(?:pub\s+)?mod\s+([A-Za-z_]\w*)\s*;/gm, 'rust-mod');
-  return result;
-}
-
-function extractLua(content) {
-  const result = [];
-  addMatches(result, content, /\brequire\s*(?:\(\s*)?["']([^"']+)["']\s*\)?/g, 'lua-require');
-  addMatches(result, content, /\bdofile\s*\(\s*["']([^"']+)["']\s*\)/g, 'local-file');
-  return result;
-}
-
-function extractRuby(content) {
-  const result = [];
-  addMatches(result, content, /^\s*require_relative\s*["']([^"']+)["']/gm, 'ruby-relative');
-  addMatches(result, content, /^\s*require\s*["']([^"']+)["']/gm, 'ruby-require');
-  addMatches(result, content, /^\s*load\s*["']([^"']+)["']/gm, 'ruby-relative');
-  return result;
-}
-
-const LOCAL_FILE_EXTENSION = /\.(?:pyi?|[cm]?[jt]sx?|mts|cts|vue|svelte|go|rs|java|kts?|c|cc|cpp|cxx|h|hh|hpp|css|scss|sass|less|ya?ml|json|sh|bash|zsh|fish|lua|rb|php|swift|cs|fsx?|dart|scala|exs?|hs|clj|cljs|r|sql|proto|sol|ipynb)$/i;
-
-function extractLocalFileReferences(content) {
-  const result = [];
-  const seen = new Set();
-  const tokenPattern = /(?:^|[\s'"`:=,(\[])(\.?\.?\/?[A-Za-z0-9_@~.-]+(?:\/[A-Za-z0-9_@~.-]+)*\.(?:pyi?|[cm]?[jt]sx?|mts|cts|vue|svelte|go|rs|java|kts?|c|cc|cpp|cxx|h|hh|hpp|css|scss|sass|less|ya?ml|json|sh|bash|zsh|fish|lua|rb|php|swift|cs|fsx?|dart|scala|exs?|hs|clj|cljs|r|sql|proto|sol|ipynb))(?=$|[\s'"`,)\]}])/gim;
-  for (const match of content.matchAll(tokenPattern)) {
-    const specifier = match[1]?.trim();
-    if (!specifier || !LOCAL_FILE_EXTENSION.test(specifier) || seen.has(specifier)) continue;
-    seen.add(specifier);
-    result.push({ kind: 'local-file', specifier });
-  }
-  return result;
-}
-
-function extractNotebook(content) {
-  try {
-    const notebook = JSON.parse(content);
-    const source = (notebook.cells || [])
-      .filter((cell) => cell?.cell_type === 'code')
-      .flatMap((cell) => Array.isArray(cell.source) ? cell.source : [cell.source || ''])
-      .join('\n');
-    return [...extractPython(source), ...extractLocalFileReferences(source)];
-  } catch {
-    return extractLocalFileReferences(content);
-  }
-}
-
-function extractImports(filePath, content) {
-  const language = dependencyLanguage(filePath);
-  if (language === 'Python') return extractPython(content);
-  if (['JavaScript', 'TypeScript', 'Vue', 'Svelte'].includes(language)) return extractJavaScript(content);
-  if (language === 'Go') return extractGo(content);
-  if (language === 'Rust') return extractRust(content);
-  if (language === 'Lua') return [...extractLua(content), ...extractLocalFileReferences(content)];
-  if (language === 'Ruby') return [...extractRuby(content), ...extractLocalFileReferences(content)];
-  if (language === 'Notebook') return extractNotebook(content);
-  if (language === 'YAML' || language === 'Shell') return extractLocalFileReferences(content);
-
-  const result = [];
-  if (language === 'Java' || language === 'Kotlin') {
-    addMatches(result, content, /^\s*import\s+([\w.]+)(?:\.\*)?\s*;?/gm, 'java');
-  } else if (language === 'C/C++') {
-    addMatches(result, content, /^\s*#\s*include\s*["<]([^">]+)[">]/gm, 'include');
-  } else if (language === 'Styles') {
-    addMatches(result, content, /@(?:import|use|forward)\s+(?:url\()?\s*["']([^"']+)["']/g, 'style');
-  }
-  return [...result, ...extractLocalFileReferences(content)];
-}
-
-function buildModuleMaps(files) {
+function buildModuleMaps(files, allPaths, contentByPath) {
   const python = new Map();
   const java = new Map();
+  const goDirectories = new Map();
   for (const filePath of files) {
     const ext = posix.extname(filePath);
     if (ext === '.py' || ext === '.pyi') {
@@ -186,8 +209,27 @@ function buildModuleMaps(files) {
       const marker = withoutExt.match(/(?:^|\.)(?:java|kotlin)\.(.+)$/);
       if (marker) java.set(marker[1], filePath);
     }
+    if (ext === '.go' && !filePath.endsWith('_test.go')) {
+      const directory = posix.dirname(filePath);
+      const normalizedDirectory = directory === '.' ? '' : directory;
+      if (!goDirectories.has(normalizedDirectory)) goDirectories.set(normalizedDirectory, filePath);
+    }
   }
-  return { python, java };
+  const javaSuffixes = new Map();
+  for (const [moduleName, target] of java) {
+    const parts = moduleName.split('.');
+    for (let index = 0; index < parts.length; index += 1) {
+      const suffix = parts.slice(index).join('.');
+      if (!javaSuffixes.has(suffix)) javaSuffixes.set(suffix, target);
+    }
+  }
+  return {
+    python,
+    java,
+    javaSuffixes,
+    goDirectories,
+    typeScript: buildTypeScriptConfigMap(allPaths, contentByPath),
+  };
 }
 
 function resolveFileCandidate(base, fileSet) {
@@ -227,37 +269,148 @@ function resolvePython(filePath, imported, fileSet, maps) {
   return null;
 }
 
-function resolveJavaScript(filePath, specifier, fileSet) {
+function nearestTypeScriptConfig(filePath, maps) {
+  let directory = posix.dirname(filePath);
+  while (true) {
+    if (maps.typeScript.byRoot.has(directory)) return maps.typeScript.byRoot.get(directory);
+    if (directory === '.') return null;
+    directory = posix.dirname(directory);
+  }
+}
+
+function matchTypeScriptAlias(alias, specifier) {
+  if (!alias.wildcard) return specifier === alias.pattern ? '' : null;
+  if (!specifier.startsWith(alias.prefix) || !specifier.endsWith(alias.suffix)) return null;
+  const end = specifier.length - alias.suffix.length;
+  if (end < alias.prefix.length) return null;
+  return specifier.slice(alias.prefix.length, end);
+}
+
+function resolveTypeScriptAlias(filePath, specifier, fileSet, maps) {
+  const config = nearestTypeScriptConfig(filePath, maps);
+  if (!config) return { matched: false, target: null };
+  for (const alias of config.aliases) {
+    const wildcardValue = matchTypeScriptAlias(alias, specifier);
+    if (wildcardValue === null) continue;
+    for (const targetPattern of alias.targets) {
+      const targetPath = alias.wildcard ? targetPattern.replace('*', wildcardValue) : targetPattern;
+      const target = resolveFileCandidate(posix.join(config.baseRoot, targetPath), fileSet);
+      if (target) return { matched: true, target };
+    }
+    return { matched: true, target: null };
+  }
+  if (config.baseUrlConfigured) {
+    const target = resolveFileCandidate(posix.join(config.baseRoot, specifier), fileSet);
+    if (target) return { matched: true, target };
+  }
+  return { matched: false, target: null };
+}
+
+function matchesTypeScriptAlias(filePath, specifier, maps) {
+  const config = nearestTypeScriptConfig(filePath, maps);
+  return Boolean(config?.aliases.some((alias) => matchTypeScriptAlias(alias, specifier) !== null));
+}
+
+function resolveJavaScript(filePath, specifier, fileSet, maps, contentByPath) {
   if (specifier.startsWith('.')) return resolveFileCandidate(posix.join(posix.dirname(filePath), specifier), fileSet);
+  const configuredAlias = resolveTypeScriptAlias(filePath, specifier, fileSet, maps);
+  if (configuredAlias.matched) return configuredAlias.target;
   if (specifier.startsWith('@/') || specifier.startsWith('~/')) {
     const rest = specifier.slice(2);
-    return resolveFileCandidate(`src/${rest}`, fileSet) || resolveFileCandidate(rest, fileSet);
+    const manifest = nearestManifest(filePath, 'package.json', contentByPath);
+    const packageRoot = manifest?.directory || '';
+    const rooted = (suffix) => [packageRoot, suffix].filter(Boolean).join('/');
+    return resolveFileCandidate(rooted(`src/${rest}`), fileSet)
+      || resolveFileCandidate(rooted(rest), fileSet)
+      || resolveFileCandidate(`src/${rest}`, fileSet)
+      || resolveFileCandidate(rest, fileSet);
   }
   return null;
 }
 
-function resolveGo(specifier, fileSet, contentByPath) {
-  const moduleName = contentByPath.get('go.mod')?.match(/^module\s+(.+)$/m)?.[1]?.trim();
-  if (!moduleName || !specifier.startsWith(moduleName)) return null;
-  const dir = specifier.slice(moduleName.length).replace(/^\//, '');
-  return [...fileSet].find((candidate) => posix.dirname(candidate) === dir && candidate.endsWith('.go') && !candidate.endsWith('_test.go')) || null;
+function nearestManifest(filePath, manifestName, contentByPath) {
+  let directory = posix.dirname(filePath);
+  while (true) {
+    const manifestPath = directory === '.' ? manifestName : posix.join(directory, manifestName);
+    if (contentByPath.has(manifestPath)) return { directory: directory === '.' ? '' : directory, manifestPath };
+    if (directory === '.') return null;
+    directory = posix.dirname(directory);
+  }
 }
 
-function resolveRust(filePath, imported, fileSet) {
+function goModuleForFile(filePath, contentByPath) {
+  const manifest = nearestManifest(filePath, 'go.mod', contentByPath)
+    || (contentByPath.has('go.mod') ? { directory: '', manifestPath: 'go.mod' } : null);
+  if (!manifest) return null;
+  const moduleName = contentByPath.get(manifest.manifestPath)?.match(/^module\s+(\S+)/m)?.[1];
+  return moduleName ? { name: moduleName, root: manifest.directory } : null;
+}
+
+function isWithinGoModule(filePath, specifier, contentByPath) {
+  const module = goModuleForFile(filePath, contentByPath);
+  return Boolean(module && (specifier === module.name || specifier.startsWith(`${module.name}/`)));
+}
+
+function resolveGo(filePath, specifier, maps, contentByPath) {
+  const module = goModuleForFile(filePath, contentByPath);
+  if (!module || (specifier !== module.name && !specifier.startsWith(`${module.name}/`))) return null;
+  const relativeDirectory = specifier.slice(module.name.length).replace(/^\//, '');
+  const directory = [module.root, relativeDirectory].filter(Boolean).join('/');
+  return maps.goDirectories.get(directory) || null;
+}
+
+function rustCrateSourceRoot(filePath, contentByPath) {
+  const manifest = nearestManifest(filePath, 'Cargo.toml', contentByPath);
+  if (manifest) return [manifest.directory, 'src'].filter(Boolean).join('/');
+  const segments = filePath.split('/');
+  const sourceIndex = segments.lastIndexOf('src');
+  return sourceIndex >= 0 ? segments.slice(0, sourceIndex + 1).join('/') : posix.dirname(filePath);
+}
+
+function resolveRust(filePath, imported, fileSet, contentByPath) {
   if (imported.kind === 'rust-mod') {
     return resolveFileCandidate(posix.join(posix.dirname(filePath), imported.specifier), fileSet)
       || resolveFileCandidate(posix.join(posix.dirname(filePath), imported.specifier, 'mod'), fileSet);
   }
-  const specifier = imported.specifier.replace(/\{.*$/, '').replace(/::\*$/, '').trim();
+  const specifier = imported.specifier
+    .replace(/\{.*$/, '')
+    .replace(/::\*$/, '')
+    .replace(/\s+as\s+[A-Za-z_]\w*$/, '')
+    .trim();
   const parts = specifier.split('::').filter(Boolean);
   let base;
-  if (parts[0] === 'crate') base = ['src', ...parts.slice(1)];
-  else if (parts[0] === 'self') base = [posix.dirname(filePath), ...parts.slice(1)];
-  else if (parts[0] === 'super') base = [posix.dirname(posix.dirname(filePath)), ...parts.slice(1)];
+  let floor;
+  if (parts[0] === 'crate') {
+    const root = rustCrateSourceRoot(filePath, contentByPath).split('/').filter(Boolean);
+    base = [...root, ...parts.slice(1)];
+    floor = root.length;
+  } else if (parts[0] === 'self') {
+    const root = posix.dirname(filePath).split('/').filter(Boolean);
+    base = [...root, ...parts.slice(1)];
+    floor = root.length;
+  } else if (parts[0] === 'super') {
+    let directory = posix.dirname(filePath);
+    let partIndex = 0;
+    while (parts[partIndex] === 'super') {
+      directory = posix.dirname(directory);
+      partIndex += 1;
+    }
+    const root = directory.split('/').filter(Boolean);
+    base = [...root, ...parts.slice(partIndex)];
+    floor = root.length;
+  }
   else return null;
-  while (base.length > 0) {
+  while (base.length >= floor) {
     const candidate = resolveFileCandidate(base.join('/'), fileSet) || resolveFileCandidate(`${base.join('/')}/mod`, fileSet);
     if (candidate && candidate !== filePath) return candidate;
+    if (base.length === floor) {
+      const crateRoot = base.join('/');
+      for (const entry of ['lib.rs', 'main.rs']) {
+        const rootFile = posix.join(crateRoot, entry);
+        if (fileSet.has(rootFile) && rootFile !== filePath) return rootFile;
+      }
+      break;
+    }
     base.pop();
   }
   return null;
@@ -289,6 +442,17 @@ function resolveRuby(filePath, imported, fileSet) {
     || resolveFileCandidate(`lib/${specifier}`, fileSet);
 }
 
+function resolveStyle(filePath, imported, fileSet) {
+  if (imported.kind !== 'style-relative') return null;
+  const specifier = imported.specifier.replace(/[?#].*$/, '');
+  const base = posix.join(posix.dirname(filePath), specifier);
+  const direct = resolveFileCandidate(base, fileSet);
+  if (direct) return direct;
+  const directory = posix.dirname(base);
+  const basename = posix.basename(base);
+  return resolveFileCandidate(posix.join(directory, `_${basename}`), fileSet);
+}
+
 function resolveImport(filePath, imported, fileSet, maps, contentByPath) {
   const language = dependencyLanguage(filePath);
   if (language === 'Python') return resolvePython(filePath, imported, fileSet, maps);
@@ -296,23 +460,23 @@ function resolveImport(filePath, imported, fileSet, maps, contentByPath) {
     return resolvePython(filePath, imported, fileSet, maps);
   }
   if (['JavaScript', 'TypeScript', 'Vue', 'Svelte'].includes(language)) {
-    return resolveJavaScript(filePath, imported.specifier, fileSet);
+    return resolveJavaScript(filePath, imported.specifier, fileSet, maps, contentByPath);
   }
-  if (language === 'Go') return resolveGo(imported.specifier, fileSet, contentByPath);
-  if (language === 'Rust') return resolveRust(filePath, imported, fileSet);
+  if (language === 'Go') return resolveGo(filePath, imported.specifier, maps, contentByPath);
+  if (language === 'Rust') return resolveRust(filePath, imported, fileSet, contentByPath);
   if (language === 'Lua' && imported.kind === 'lua-require') return resolveLua(filePath, imported.specifier, fileSet);
   if (language === 'Ruby' && imported.kind.startsWith('ruby-')) return resolveRuby(filePath, imported, fileSet);
   if (language === 'Java' || language === 'Kotlin') {
+    if (imported.kind === 'java-package-wildcard') return null;
     if (maps.java.has(imported.specifier)) return maps.java.get(imported.specifier);
-    for (const [moduleName, target] of maps.java) {
-      if (moduleName.endsWith(imported.specifier)) return target;
-    }
-    return null;
+    return maps.javaSuffixes.get(imported.specifier) || null;
   }
-  if (language === 'C/C++' || language === 'Styles') {
+  if (language === 'C/C++') {
+    if (imported.kind === 'include-system') return resolveFileCandidate(imported.specifier, fileSet);
     return resolveFileCandidate(posix.join(posix.dirname(filePath), imported.specifier), fileSet)
       || resolveFileCandidate(imported.specifier, fileSet);
   }
+  if (language === 'Styles') return resolveStyle(filePath, imported, fileSet);
   if (imported.kind === 'local-file') {
     const specifier = imported.specifier.replace(/^~\//, '');
     return resolveFileCandidate(posix.join(posix.dirname(filePath), specifier), fileSet)
@@ -321,10 +485,17 @@ function resolveImport(filePath, imported, fileSet, maps, contentByPath) {
   return null;
 }
 
-function isLocalLooking(imported, language) {
+function isLocalLooking(imported, language, filePath, contentByPath, maps) {
   const specifier = imported.specifier;
-  if (specifier.startsWith('.') || specifier.startsWith('@/') || specifier.startsWith('~/')) return true;
-  if (language === 'C/C++' || language === 'Styles' || imported.kind === 'rust-mod') return true;
+  if (specifier.startsWith('.') || specifier.startsWith('@/') || specifier.startsWith('~/') || specifier.startsWith('#')) return true;
+  if (['JavaScript', 'TypeScript', 'Vue', 'Svelte'].includes(language)
+    && matchesTypeScriptAlias(filePath, specifier, maps)) return true;
+  if (language === 'Go' && isWithinGoModule(filePath, specifier, contentByPath)) return true;
+  if (language === 'Rust' && imported.kind === 'rust-use'
+    && /^(?:crate|self|super)(?:::|$)/.test(specifier)) return true;
+  if (language === 'C/C++' && imported.kind === 'include-local') return true;
+  if (language === 'Styles' && imported.kind === 'style-relative') return true;
+  if (imported.kind === 'rust-mod') return true;
   if (language === 'Python' && imported.kind === 'python-relative') return true;
   if (language === 'Ruby' && imported.kind === 'ruby-relative') return true;
   if (imported.kind === 'local-file') return true;
@@ -339,35 +510,59 @@ function findCycles(files, dependencies) {
   const low = new Map();
   const cycles = [];
 
-  function visit(node) {
+  function begin(node) {
     indexes.set(node, index);
     low.set(node, index);
     index += 1;
     stack.push(node);
     onStack.add(node);
+  }
 
-    for (const next of dependencies[node] || []) {
-      if (!indexes.has(next)) {
-        visit(next);
-        low.set(node, Math.min(low.get(node), low.get(next)));
-      } else if (onStack.has(next)) {
-        low.set(node, Math.min(low.get(node), indexes.get(next)));
+  for (const start of files) {
+    if (indexes.has(start)) continue;
+    begin(start);
+    const traversal = [{
+      node: start,
+      parent: null,
+      neighbors: dependencies[start] || [],
+      nextIndex: 0,
+    }];
+
+    while (traversal.length) {
+      const frame = traversal[traversal.length - 1];
+      if (frame.nextIndex < frame.neighbors.length) {
+        const next = frame.neighbors[frame.nextIndex];
+        frame.nextIndex += 1;
+        if (!indexes.has(next)) {
+          begin(next);
+          traversal.push({
+            node: next,
+            parent: frame.node,
+            neighbors: dependencies[next] || [],
+            nextIndex: 0,
+          });
+        } else if (onStack.has(next)) {
+          low.set(frame.node, Math.min(low.get(frame.node), indexes.get(next)));
+        }
+        continue;
       }
-    }
 
-    if (low.get(node) === indexes.get(node)) {
+      traversal.pop();
+      if (frame.parent !== null) {
+        low.set(frame.parent, Math.min(low.get(frame.parent), low.get(frame.node)));
+      }
+      if (low.get(frame.node) !== indexes.get(frame.node)) continue;
+
       const component = [];
       let current;
       do {
         current = stack.pop();
         onStack.delete(current);
         component.push(current);
-      } while (current !== node);
+      } while (current !== frame.node);
       if (component.length > 1) cycles.push(component.sort());
     }
   }
-
-  for (const file of files) if (!indexes.has(file)) visit(file);
   return cycles;
 }
 
@@ -393,19 +588,24 @@ function fileInfo(filePath, content, imports) {
 }
 
 export function buildDependencyGraph(allFiles, codeFiles, options = {}) {
-  const files = allFiles.map(normalizePath).filter(isDependencySource).sort();
+  const normalizedAllFiles = [...new Set(allFiles.map(normalizePath).filter(Boolean))].sort();
+  const files = normalizedAllFiles.filter(isDependencySource);
   const fileSet = new Set(files);
   const contentByPath = new Map(codeFiles.map((file) => [normalizePath(file.path), file.content || '']));
-  const maps = buildModuleMaps(files);
+  const scansByPath = new Map((options.dependencyScans || []).map((scan) => [normalizePath(scan.path), scan]));
+  const maps = buildModuleMaps(files, normalizedAllFiles, contentByPath);
   const dependencies = Object.fromEntries(files.map((file) => [file, []]));
   const externalDependencies = {};
   const unresolvedImports = {};
   const fileInfos = [];
 
   for (const filePath of files) {
-    if (!contentByPath.has(filePath)) continue;
-    const content = contentByPath.get(filePath);
-    const imports = extractImports(filePath, content);
+    const scan = scansByPath.get(filePath);
+    if (!contentByPath.has(filePath) && !scan) continue;
+    const content = contentByPath.get(filePath) || '';
+    const imports = scan && (!scan.truncated || !contentByPath.has(filePath))
+      ? scan.imports
+      : extractDependencyImports(filePath, content);
     const targets = new Set();
     const external = new Set();
     const unresolved = new Set();
@@ -414,14 +614,17 @@ export function buildDependencyGraph(allFiles, codeFiles, options = {}) {
     for (const imported of imports) {
       const target = resolveImport(filePath, imported, fileSet, maps, contentByPath);
       if (target && target !== filePath) targets.add(target);
-      else if (isLocalLooking(imported, language)) unresolved.add(imported.specifier || '(relative import)');
+      else if (isLocalLooking(imported, language, filePath, contentByPath, maps)) unresolved.add(imported.specifier || '(relative import)');
       else external.add(imported.specifier);
     }
 
     dependencies[filePath] = [...targets].sort();
     if (external.size) externalDependencies[filePath] = [...external].sort();
     if (unresolved.size) unresolvedImports[filePath] = [...unresolved].sort();
-    fileInfos.push(fileInfo(filePath, content, imports));
+    // A compact dependency scan proves relationship participation, not that the
+    // file body was deeply read. Keep symbol/file-detail facts limited to files
+    // whose content is actually present.
+    if (contentByPath.has(filePath)) fileInfos.push(fileInfo(filePath, content, imports));
   }
 
   const cycles = findCycles(files, dependencies);
@@ -443,13 +646,23 @@ export function buildDependencyGraph(allFiles, codeFiles, options = {}) {
     fileInfos,
     stats: {
       fileCount: files.length,
-      analyzedFileCount: files.filter((file) => contentByPath.has(file)).length,
+      analyzedFileCount: files.filter((file) => contentByPath.has(file) || scansByPath.has(file)).length,
       edgeCount,
       externalCount,
       unresolvedCount,
       cycleCount: cycles.length,
       languages,
-      truncated: Boolean(options.truncated),
+      truncated: Boolean(options.truncated) || maps.typeScript.truncated,
+      resolverDiagnostics: {
+        typeScriptConfigCount: maps.typeScript.configCount,
+        typeScriptAliasCount: maps.typeScript.aliasCount,
+        typeScriptConfigTruncated: maps.typeScript.truncated,
+        typeScriptConfigIssues: maps.typeScript.issues,
+      },
     },
   };
+}
+
+export function buildDependencyGraphFromScans(allFiles, dependencyScans, codeFiles = [], options = {}) {
+  return buildDependencyGraph(allFiles, codeFiles, { ...options, dependencyScans });
 }

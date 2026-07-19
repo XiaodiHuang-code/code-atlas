@@ -1,4 +1,3 @@
-import cors from 'cors';
 import express from 'express';
 import {
   explainArchitectureModule,
@@ -13,19 +12,6 @@ function errorStatus(error) {
   return error instanceof ModuleOverviewInputError ? error.statusCode : 500;
 }
 
-function trustedOrigin(origin) {
-  if (!origin) return true;
-  const configured = new Set(String(process.env.CODE_ATLAS_ALLOWED_ORIGINS || '')
-    .split(',').map((value) => value.trim()).filter(Boolean));
-  if (configured.has(origin)) return true;
-  try {
-    const hostname = new URL(origin).hostname.replace(/^\[|\]$/g, '');
-    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1';
-  } catch {
-    return false;
-  }
-}
-
 export function createArchitectureRouter(service = {}) {
   const explainModule = typeof service.explainModule === 'function'
     ? service.explainModule
@@ -33,21 +19,6 @@ export function createArchitectureRouter(service = {}) {
   const router = express.Router();
   let activeRequests = 0;
 
-  // Reject browser origins before CORS and body parsing so an untrusted page cannot
-  // make the loopback service allocate and parse a large JSON request.
-  router.use((request, response, next) => {
-    if (!trustedOrigin(request.get('Origin'))) {
-      return response.status(403).json({ error: '不允许来自该页面来源的架构 AI 请求' });
-    }
-    return next();
-  });
-  router.use(cors({
-    origin(origin, callback) {
-      callback(null, origin && trustedOrigin(origin) ? origin : false);
-    },
-    methods: ['POST', 'OPTIONS'],
-    allowedHeaders: ['Content-Type'],
-  }));
   router.use((request, response, next) => {
     if (request.method !== 'POST') return next();
     const contentLength = Number(request.get('Content-Length'));

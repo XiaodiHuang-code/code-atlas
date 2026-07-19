@@ -10,6 +10,157 @@ export function effectiveProjectMode(index, preference = 'auto') {
   return index?.profile?.recommendedMode === 'architecture' ? 'architecture' : 'standard';
 }
 
+export function architectureIndexNeedsRelationRefresh(index) {
+  if (!index || typeof index !== 'object') return false;
+  const schemaVersion = Number(index.schemaVersion || 0);
+  const relations = index.coverage?.relations;
+  return schemaVersion < 4 || !relations || typeof relations !== 'object';
+}
+
+function coverageNumber(...values) {
+  for (const value of values) {
+    if (value === undefined || value === null || value === '') continue;
+    const number = Number(value);
+    if (Number.isFinite(number) && number >= 0) return number;
+  }
+  return null;
+}
+
+function coverageRatio(value) {
+  const number = coverageNumber(value);
+  if (number === null) return null;
+  return Math.max(0, Math.min(1, number > 1 ? number / 100 : number));
+}
+
+function coveragePercent(ratio) {
+  if (ratio === null) return null;
+  if (ratio >= 1) return 100;
+  return Math.min(99, Math.round(ratio * 100));
+}
+
+function normalizeCoverageMetric(rawMetric, fallback = {}) {
+  const metric = rawMetric && typeof rawMetric === 'object' ? rawMetric : {};
+  const completed = coverageNumber(
+    metric.scanned,
+    metric.analyzed,
+    metric.parsed,
+    metric.assigned,
+    metric.completed,
+    metric.done,
+    fallback.completed,
+  );
+  const total = coverageNumber(metric.total, fallback.total);
+  const explicitRatio = coverageRatio(metric.ratio ?? metric.percent ?? fallback.ratio);
+  const ratio = explicitRatio ?? (completed !== null && total !== null
+    ? (total === 0 ? 1 : Math.max(0, Math.min(1, completed / total)))
+    : null);
+  const known = ratio !== null || (completed !== null && total !== null);
+  const truncated = metric.truncated === true
+    || metric.complete === false
+    || (coverageNumber(metric.failed) || 0) > 0
+    || (known && ratio !== null && ratio < 1);
+
+  return {
+    completed,
+    total,
+    ratio,
+    // Never round an incomplete metric up to 100%. A single missing file in a
+    // large repository must remain visible in the compact percentage.
+    percent: coveragePercent(ratio),
+    known,
+    complete: known && !truncated && ratio === 1,
+    truncated,
+  };
+}
+
+/**
+ * Present architecture coverage as two independent questions:
+ * 1. Did every supported source participate in the lightweight relationship scan?
+ * 2. How much source received the more expensive detailed analysis?
+ *
+ * Older snapshots only contain `coverage.source`. In those snapshots source coverage
+ * was also the boundary of the relationship graph, so it is the safest fallback for
+ * both metrics instead of claiming that their module graph is complete.
+ */
+export function normalizeArchitectureCoverage(coverage = {}, profile = {}) {
+  const source = coverage?.source && typeof coverage.source === 'object' ? coverage.source : null;
+  const relationsRaw = coverage?.relations
+    || coverage?.relationshipScan
+    || coverage?.relationships
+    || source;
+  const deepReadRaw = coverage?.deepRead
+    || coverage?.deepAnalysis
+    || source;
+  const sourceTotal = coverageNumber(profile?.sourceFileCount, profile?.sourceFiles);
+  const profileCoverage = typeof profile?.coverage === 'object'
+    ? profile.coverage?.percent
+    : (profile?.coverage ?? profile?.analysisCoverage);
+
+  const relations = normalizeCoverageMetric(relationsRaw, {
+    completed: coverageNumber(
+      profile?.relationScannedSourceFileCount,
+      profile?.scannedSourceFileCount,
+      !relationsRaw ? profile?.analyzedSourceFileCount : null,
+    ),
+    total: sourceTotal,
+    ratio: !relationsRaw ? profileCoverage : null,
+  });
+  const deepRead = normalizeCoverageMetric(deepReadRaw, {
+    completed: coverageNumber(profile?.analyzedSourceFileCount),
+    total: sourceTotal,
+    ratio: !deepReadRaw ? profileCoverage : null,
+  });
+
+  const manifests = normalizeCoverageMetric(coverage?.manifests);
+  const assignments = normalizeCoverageMetric(coverage?.assignments);
+  const dependencies = normalizeCoverageMetric(coverage?.dependencies);
+  const graphStages = {
+    relations,
+    manifests,
+    assignments,
+    dependencies,
+  };
+  const knownGraphStages = Object.values(graphStages).filter((metric) => metric.known);
+  const graphRatio = knownGraphStages.length
+    ? Math.min(...knownGraphStages.map((metric) => metric.ratio))
+    : null;
+
+  // A complete source scan is necessary but not sufficient for a complete module
+  // graph: manifests must parse, files must have owners, and detected file edges
+  // must map into module edges. `coverage.complete` is the schema's authoritative
+  // aggregate signal; the individual stages preserve useful diagnostics.
+  const relationIncomplete = Boolean(
+    profile?.truncated
+    || profile?.partial
+    || coverage?.complete === false
+    || knownGraphStages.some((metric) => metric.truncated),
+  );
+  const deepReadIncomplete = deepRead.truncated;
+  const graphPercent = coveragePercent(graphRatio);
+
+  return {
+    graph: {
+      ratio: graphRatio,
+      percent: relationIncomplete && graphPercent === 100 ? null : graphPercent,
+      known: knownGraphStages.length > 0 || typeof coverage?.complete === 'boolean',
+      complete: !relationIncomplete
+        && (coverage?.complete === true || (knownGraphStages.length > 0 && knownGraphStages.every((metric) => metric.complete))),
+      incomplete: relationIncomplete,
+      stages: graphStages,
+    },
+    relations: {
+      ...relations,
+      legacy: !coverage?.relations && !coverage?.relationshipScan && !coverage?.relationships && Boolean(source),
+    },
+    deepRead: {
+      ...deepRead,
+      legacy: !coverage?.deepRead && !coverage?.deepAnalysis && Boolean(source),
+    },
+    relationIncomplete,
+    deepReadIncomplete,
+  };
+}
+
 export function deriveModuleGraphPositions(rawModules = [], rawEdges = []) {
   const moduleIds = [...new Set((rawModules || []).map((module) => module?.id).filter(Boolean))].sort();
   const moduleSet = new Set(moduleIds);

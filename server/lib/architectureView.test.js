@@ -1,11 +1,97 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  architectureIndexNeedsRelationRefresh,
   deriveModuleGraphPositions,
   effectiveProjectMode,
+  normalizeArchitectureCoverage,
   scopeDependencyGraph,
   selectModuleAnalysisPaths,
 } from '../../src/lib/architectureView.js';
+
+test('refreshes old architecture snapshots when a source is available to rescan', () => {
+  assert.equal(architectureIndexNeedsRelationRefresh({
+    schemaVersion: 1,
+    coverage: { source: { analyzed: 10, total: 20 } },
+  }), true);
+  assert.equal(architectureIndexNeedsRelationRefresh({
+    schemaVersion: 2,
+    coverage: { relations: { scanned: 20, total: 20 } },
+  }), true);
+  assert.equal(architectureIndexNeedsRelationRefresh({
+    schemaVersion: 3,
+    coverage: { relations: { scanned: 20, total: 20 } },
+  }), true);
+  assert.equal(architectureIndexNeedsRelationRefresh({
+    schemaVersion: 4,
+    coverage: { relations: { scanned: 20, total: 20 } },
+  }), false);
+  assert.equal(architectureIndexNeedsRelationRefresh(null), false);
+});
+
+test('separates relationship scanning from deep reading coverage', () => {
+  const coverage = normalizeArchitectureCoverage({
+    relations: { scanned: 3393, total: 3393, ratio: 1, truncated: false },
+    deepRead: { analyzed: 1500, total: 3393, ratio: 1500 / 3393, truncated: true },
+    complete: true,
+  }, {
+    sourceFileCount: 3393,
+  });
+
+  assert.equal(coverage.relations.percent, 100);
+  assert.equal(coverage.relations.completed, 3393);
+  assert.equal(coverage.relationIncomplete, false);
+  assert.equal(coverage.deepRead.percent, 44);
+  assert.equal(coverage.deepReadIncomplete, true);
+});
+
+test('accepts local relationship counts and safely adapts legacy source coverage', () => {
+  const local = normalizeArchitectureCoverage({
+    relations: { analyzed: 20, total: 24, complete: false },
+    deepRead: { analyzed: 8, total: 24 },
+  });
+  assert.equal(local.relations.completed, 20);
+  assert.equal(local.relations.percent, 83);
+  assert.equal(local.relationIncomplete, true);
+
+  const legacy = normalizeArchitectureCoverage({
+    source: { analyzed: 1500, total: 3393, ratio: 1500 / 3393, truncated: true },
+    complete: false,
+  });
+  assert.equal(legacy.relations.percent, 44);
+  assert.equal(legacy.relations.legacy, true);
+  assert.equal(legacy.deepRead.percent, 44);
+  assert.equal(legacy.deepRead.legacy, true);
+  assert.equal(legacy.relationIncomplete, true);
+});
+
+test('treats every architecture graph-completeness stage as relationship coverage', () => {
+  const coverage = normalizeArchitectureCoverage({
+    complete: false,
+    relations: { analyzed: 12, total: 12, complete: true },
+    deepRead: { analyzed: 5, total: 12, complete: false },
+    manifests: { parsed: 2, total: 3, ratio: 2 / 3 },
+  });
+
+  assert.equal(coverage.relationIncomplete, true);
+  assert.equal(coverage.graph.percent, 67);
+  assert.equal(coverage.graph.stages.manifests.completed, 2);
+  assert.equal(coverage.deepReadIncomplete, true);
+});
+
+test('never rounds an incomplete relationship graph up to one hundred percent', () => {
+  const coverage = normalizeArchitectureCoverage({
+    complete: false,
+    relations: { scanned: 3392, total: 3393, ratio: 3392 / 3393, truncated: true },
+    manifests: { parsed: 40, total: 40, ratio: 1 },
+    assignments: { assigned: 6302, total: 6302, ratio: 1 },
+    dependencies: { assigned: 77, total: 77, ratio: 1 },
+  });
+
+  assert.equal(coverage.relations.percent, 99);
+  assert.equal(coverage.graph.percent, 99);
+  assert.equal(coverage.graph.incomplete, true);
+});
 
 test('derives deterministic graph positions for legacy architecture caches', () => {
   const modules = [{ id: 'app' }, { id: 'ui' }, { id: 'core' }, { id: 'idle' }];

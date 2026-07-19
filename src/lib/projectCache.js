@@ -2,6 +2,15 @@ const DB_NAME = 'code-atlas-workspace';
 const DB_VERSION = 1;
 const STORE_NAME = 'projects';
 
+export const PROJECT_SNAPSHOT_SCHEMA_VERSION = 6;
+
+export function isProjectSnapshotCompatible(snapshot, { analysisMode } = {}) {
+  if (!snapshot || Number(snapshot.snapshotSchemaVersion) !== PROJECT_SNAPSHOT_SCHEMA_VERSION) return false;
+  if (analysisMode !== 'architecture' && analysisMode !== 'standard') return true;
+  const cachedAnalysisMode = snapshot.repoData?.analysisMode || snapshot.fileOverviewData?.analysisMode;
+  return cachedAnalysisMode === analysisMode;
+}
+
 function openDatabase() {
   if (typeof indexedDB === 'undefined') return Promise.reject(new Error('当前浏览器不支持 IndexedDB'));
   return new Promise((resolve, reject) => {
