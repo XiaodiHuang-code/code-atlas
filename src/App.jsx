@@ -130,18 +130,20 @@ function App() {
                 {s.fileOverviewData?.loading ? <Loader2 size={16} className="spin" /> : projectMode === 'architecture' ? <Boxes size={16} /> : <Network size={16} />}
                 {t(projectMode === 'architecture' ? 'architectureMap' : 'dependencyGraph')}
               </button>
-              <button
-                className="project-action-button project-call-graph-btn"
-                onClick={(event) => runProjectAction(event, () => {
-                  s.setCallGraphScope({ type: 'project', filePath: null });
-                  s.setShowCallTreeGraph(true);
-                })}
-                disabled={!s.callTreeData || s.callTreeLoading}
-                title={t('projectCallGraphHint')}
-              >
-                {s.callTreeLoading ? <Loader2 size={16} className="spin" /> : <GitBranch size={16} />}
-                {t('projectCallGraph')}
-              </button>
+              {projectMode !== 'architecture' && (
+                <button
+                  className="project-action-button project-call-graph-btn"
+                  onClick={(event) => runProjectAction(event, () => {
+                    s.setCallGraphScope({ type: 'project', filePath: null });
+                    s.setShowCallTreeGraph(true);
+                  })}
+                  disabled={!s.callTreeData || s.callTreeLoading}
+                  title={t('projectCallGraphHint')}
+                >
+                  {s.callTreeLoading ? <Loader2 size={16} className="spin" /> : <GitBranch size={16} />}
+                  {t('projectCallGraph')}
+                </button>
+              )}
               <button className="project-action-button code-guide-btn" onClick={(event) => runProjectAction(event, () => s.setShowCodeGuide(true))} disabled={!s.fileOverviewData || s.fileOverviewData.loading}>
                 <Compass size={16} /> {t('codeGuide')}
               </button>
