@@ -161,8 +161,11 @@
 .local-cache-icon { display: grid; place-items: center; width: 38px; height: 38px; flex: 0 0 auto; color: #93c8a5; border-radius: 10px; background: #202c24; }
 .local-cache-copy { min-width: 0; flex: 1; }
 .local-cache-copy > div { display: flex; align-items: center; gap: 8px; }
-.local-cache-copy strong { overflow: hidden; color: #e0e0dc; font-size: .79rem; text-overflow: ellipsis; white-space: nowrap; }
+.local-cache-copy strong { min-width: 0; flex: 1; overflow: hidden; color: #e0e0dc; font-size: .79rem; text-overflow: ellipsis; white-space: nowrap; }
 .local-cache-copy em { flex: 0 0 auto; padding: 2px 5px; color: #85857e; border: 1px solid #393935; border-radius: 5px; font-size: .55rem; font-style: normal; }
+.local-cache-copy em.cache-mode-badge.mode-standard { color: #9db9ca; border-color: #354955; background: #182229; }
+.local-cache-copy em.cache-mode-badge.mode-architecture { color: #9bc7aa; border-color: #35513f; background: #19271e; }
+.local-cache-copy em.cache-mode-badge.mode-unknown { color: #85857e; background: #20201e; }
 .local-cache-copy span,.local-cache-copy small { display: block; margin-top: 4px; color: #777771; font-size: .64rem; }
 .local-cache-copy small { color: #5f5f5a; }
 .local-cache-open { display: grid; place-items: center; color: #7f9e89; transition: transform .16s; }

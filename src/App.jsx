@@ -130,6 +130,17 @@ function App() {
                 {s.fileOverviewData?.loading ? <Loader2 size={16} className="spin" /> : projectMode === 'architecture' ? <Boxes size={16} /> : <Network size={16} />}
                 {t(projectMode === 'architecture' ? 'architectureMap' : 'dependencyGraph')}
               </button>
+              {projectMode === 'standard' && (
+                <button
+                  className="project-action-button architecture-map-btn"
+                  onClick={(event) => runProjectAction(event, () => s.setShowArchitectureOverview(true))}
+                  disabled={!architectureIndex || s.fileOverviewData?.loading}
+                  title={t('architectureMapHint')}
+                >
+                  <Boxes size={16} />
+                  {t('architectureMap')}
+                </button>
+              )}
               {projectMode !== 'architecture' && (
                 <button
                   className="project-action-button project-call-graph-btn"

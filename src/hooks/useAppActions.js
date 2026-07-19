@@ -752,7 +752,7 @@ export function useAppActions(s) {
 
   const handleSelectRepo = async (repo, analysisPreference = 'auto') => {
     const selected = { ...repo, analysisPreference };
-    const cacheKey = projectCacheKeyForRepo(repo);
+    const cacheKey = projectCacheKeyForRepo(selected, analysisPreference);
     const cacheRequestId = ++projectLoadRequestSequenceRef.current;
     try {
       const cached = await getProjectCache(cacheKey);
@@ -865,11 +865,22 @@ export function useAppActions(s) {
   useEffect(() => {
     if (!s.projectCacheKey || !s.selectedRepo || s.loading || !s.repoData) return;
     const timer = setTimeout(() => {
+      const cachedArchitectureIndex = projectArchitectureIndex(s.repoData, s.fileOverviewData);
+      const explicitAnalysisMode = s.repoData?.analysisMode || s.fileOverviewData?.analysisMode;
+      const analysisMode = explicitAnalysisMode === 'architecture' || explicitAnalysisMode === 'standard'
+        ? explicitAnalysisMode
+        : (cachedArchitectureIndex
+          ? effectiveProjectMode(cachedArchitectureIndex, s.selectedRepo.analysisPreference)
+          : (s.selectedRepo.analysisPreference === 'architecture' || s.selectedRepo.analysisPreference === 'standard'
+            ? s.selectedRepo.analysisPreference
+            : null));
       saveProjectCache({
         id: s.projectCacheKey,
         name: s.selectedRepo.full_name || s.selectedRepo.name || '未命名项目',
         source: s.selectedRepo.isLocal ? 'local' : 'github',
         fileCount: s.repoData.allFiles?.length || 0,
+        ...(analysisMode ? { analysisMode } : {}),
+        analysisPreference: s.selectedRepo.analysisPreference || 'auto',
         snapshot: {
           snapshotSchemaVersion: PROJECT_SNAPSHOT_SCHEMA_VERSION,
           selectedRepo: s.selectedRepo,

@@ -47,6 +47,14 @@ export default function LocalCacheManager({ isOpen, onClose, onDeleted, onOpenPr
         {!loading && !records.length && !error && <p className="local-cache-empty">{t('cacheEmpty')}</p>}
         <div className="local-cache-list">{records.map((record) => {
           const isOpening = openingId === record.id;
+          const modeLabel = record.analysisMode === 'architecture'
+            ? t('cacheModeArchitecture')
+            : record.analysisMode === 'standard'
+              ? t('cacheModeStandard')
+              : t('cacheModeUnknown');
+          const modeBadge = record.analysisPreference === 'auto' && record.analysisMode
+            ? t('cacheModeAutoSelected', { mode: modeLabel })
+            : modeLabel;
           return <article
             key={record.id}
             className={`local-cache-record ${isOpening ? 'opening' : ''}`}
@@ -62,7 +70,7 @@ export default function LocalCacheManager({ isOpen, onClose, onDeleted, onOpenPr
             }}
           >
             <div className="local-cache-icon">{record.source === 'local' ? <Database size={18} /> : <Github size={18} />}</div>
-            <div className="local-cache-copy"><div><strong>{record.name}</strong><em>{record.source === 'local' ? t('localImport') : t('githubImport')}</em></div><span>{record.fileCount || 0} {t('files')}</span><small>{isOpening ? t('cacheOpening') : `${t('lastSaved')}: ${record.updatedAt ? new Date(record.updatedAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN') : t('unknown')}`}</small></div>
+            <div className="local-cache-copy"><div><strong>{record.name}</strong><em>{record.source === 'local' ? t('localImport') : t('githubImport')}</em><em className={`cache-mode-badge mode-${record.analysisMode || 'unknown'}`}>{modeBadge}</em></div><span>{record.fileCount || 0} {t('files')}</span><small>{isOpening ? t('cacheOpening') : `${t('lastSaved')}: ${record.updatedAt ? new Date(record.updatedAt).toLocaleString(language === 'en' ? 'en-US' : 'zh-CN') : t('unknown')}`}</small></div>
             <span className="local-cache-open" aria-hidden="true">{isOpening ? <Loader2 size={17} className="spin" /> : <ChevronRight size={17} />}</span>
             <button type="button" className="local-cache-delete" disabled={Boolean(openingId)} onKeyDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); remove(record); }} title={t('deleteCache')} aria-label={t('deleteCache')}><Trash2 size={16} /></button>
           </article>;

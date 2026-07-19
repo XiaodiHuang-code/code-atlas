@@ -4,6 +4,35 @@ const STORE_NAME = 'projects';
 
 export const PROJECT_SNAPSHOT_SCHEMA_VERSION = 6;
 
+function validAnalysisMode(value) {
+  return value === 'architecture' || value === 'standard' ? value : null;
+}
+
+function validAnalysisPreference(value) {
+  return value === 'architecture' || value === 'standard' || value === 'auto' ? value : null;
+}
+
+export function getProjectCacheAnalysisMetadata(record = {}) {
+  const snapshot = record?.snapshot || record || {};
+  const architectureIndex = snapshot.fileOverviewData?.architectureIndex
+    || snapshot.repoData?.architectureIndex
+    || snapshot.repoData?.dependencyGraph?.architectureIndex;
+  const preference = validAnalysisPreference(
+    record.analysisPreference
+    || snapshot.repoData?.analysisPreference
+    || snapshot.fileOverviewData?.analysisPreference
+    || snapshot.selectedRepo?.analysisPreference,
+  );
+  const mode = validAnalysisMode(
+    record.analysisMode
+    || snapshot.repoData?.analysisMode
+    || snapshot.fileOverviewData?.analysisMode
+    || (preference !== 'auto' ? preference : null)
+    || architectureIndex?.profile?.recommendedMode,
+  );
+  return { mode, preference };
+}
+
 export function isProjectSnapshotCompatible(snapshot, { analysisMode } = {}) {
   if (!snapshot || Number(snapshot.snapshotSchemaVersion) !== PROJECT_SNAPSHOT_SCHEMA_VERSION) return false;
   if (analysisMode !== 'architecture' && analysisMode !== 'standard') return true;
@@ -44,11 +73,12 @@ async function withStore(mode, operation) {
   }
 }
 
-export function projectCacheKeyForRepo(repo) {
+export function projectCacheKeyForRepo(repo, analysisPreference = repo?.analysisPreference) {
   const fullName = String(repo?.full_name || `${repo?.owner?.login || ''}/${repo?.name || ''}`)
     .trim()
     .toLowerCase();
-  return fullName ? `github:${fullName}` : null;
+  const modeSlot = validAnalysisPreference(analysisPreference) || 'auto';
+  return fullName ? `github:${fullName}:${modeSlot}` : null;
 }
 
 export function localProjectCacheKey(fingerprint) {
@@ -77,7 +107,15 @@ export async function saveProjectCache(record) {
 export async function listProjectCaches() {
   const records = await withStore('readonly', (store) => store.getAll());
   return (records || [])
-    .map(({ snapshot: _snapshot, ...meta }) => meta)
+    .map((record) => {
+      const { snapshot: _snapshot, ...meta } = record;
+      const analysis = getProjectCacheAnalysisMetadata(record);
+      return {
+        ...meta,
+        analysisMode: analysis.mode,
+        analysisPreference: analysis.preference,
+      };
+    })
     .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
