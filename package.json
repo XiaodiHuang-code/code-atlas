@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Code Atlas: a local-first workbench for traceable dependency maps, symbol call flows, and AI-guided codebase understanding",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "author": "XiaodiHuang-code",
   "repository": {
     "type": "git",

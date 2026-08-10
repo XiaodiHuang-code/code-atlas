@@ -116,7 +116,7 @@ test('marks relation coverage incomplete when the project scan budget rejects fi
   assert.deepEqual(summary.relationMissingFiles, ['src/c.js']);
 });
 
-test('dependency cache keys bind the deep-read budget and v19 relation schema', () => {
+test('dependency cache keys bind the deep-read budget and v21 large-project schema', () => {
   const input = {
     ref: 'main',
     pushedAt: '2026-07-19T00:00:00Z',
@@ -127,8 +127,8 @@ test('dependency cache keys bind the deep-read budget and v19 relation schema', 
   const raisedBudget = dependencyGraphCacheKey({ ...input, maxFiles: 4000 });
 
   assert.notEqual(defaultBudget, raisedBudget);
-  assert.match(defaultBudget, /max-files-1500:scanner-static-imports-v3:v19-relation-scan$/);
-  assert.match(raisedBudget, /max-files-4000:scanner-static-imports-v3:v19-relation-scan$/);
+  assert.match(defaultBudget, /max-files-1500:scanner-static-imports-v3:v21-large-project-mode$/);
+  assert.match(raisedBudget, /max-files-4000:scanner-static-imports-v3:v21-large-project-mode$/);
 });
 
 test('retries transient raw fallbacks but caches deterministic partial archive results', () => {

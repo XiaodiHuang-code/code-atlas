@@ -26,13 +26,13 @@ router.post('/ai', (req, res) => {
   try {
     const {
       provider, baseURL, apiKey, model, apiProtocol, modelsPath, apiKeyHeader,
-      apiKeyPrefix, temperature, reasoningEffort, aiCoreSelection, githubToken,
+      apiKeyPrefix, temperature, reasoningEffort, autoFileOverview, aiCoreSelection, githubToken,
     } = req.body;
     if (provider && !PROVIDERS.has(provider)) return res.status(400).json({ error: '不支持的 AI Provider' });
     if (apiProtocol && !API_PROTOCOLS.has(apiProtocol)) return res.status(400).json({ error: '不支持的 API 协议' });
     saveAIConfig({
       provider, baseURL, apiKey, model, apiProtocol, modelsPath, apiKeyHeader,
-      apiKeyPrefix, temperature, reasoningEffort, aiCoreSelection, githubToken,
+      apiKeyPrefix, temperature, reasoningEffort, autoFileOverview, aiCoreSelection, githubToken,
     });
     res.json({ success: true, config: getAIConfigPublic() });
   } catch (error) {

@@ -1,3 +1,5 @@
+import { analyzeSymbolDataFlow } from './dataFlow.js';
+
 const SOURCE_EXTENSIONS = new Set([
   'py', 'pyi', 'js', 'jsx', 'mjs', 'cjs', 'ts', 'tsx', 'mts', 'cts',
   'java', 'kt', 'kts', 'go', 'rs', 'c', 'cc', 'cpp', 'cxx', 'h', 'hh', 'hpp',
@@ -133,6 +135,7 @@ function parseLua(file, symbols) {
     if (!match) continue;
     const name = match[1].replaceAll(':', '.');
     const end = findLuaEnd(lines, index);
+    const body = lines.slice(index + 1, Math.max(index + 1, end - 1)).join('\n');
     addSymbol(symbols, {
       kind: 'function',
       name,
@@ -141,14 +144,26 @@ function parseLua(file, symbols) {
       line: index + 1,
       endLine: end,
       params: splitParams(match[2] || ''),
-      calls: extractCalls(lines.slice(index + 1, Math.max(index + 1, end - 1)).join('\n')),
+      calls: extractCalls(body),
+      dataFlowSource: body,
+      dataFlowStartLine: index + 2,
     });
   }
 }
 
 function addSymbol(symbols, value) {
-  const symbol = { ...value };
+  const { dataFlowSource, dataFlowStartLine, ...symbolValue } = value;
+  const symbol = { ...symbolValue };
   symbol.id = makeSymbolId(symbol);
+  if (typeof dataFlowSource === 'string') {
+    symbol.dataFlow = analyzeSymbolDataFlow({
+      symbolId: symbol.id,
+      params: symbol.params || [],
+      source: dataFlowSource,
+      startLine: dataFlowStartLine || symbol.line,
+      declarationLine: symbol.line,
+    });
+  }
   symbols.push(symbol);
   return symbol;
 }
@@ -194,6 +209,8 @@ function parsePython(file, symbols) {
       kind: owner ? 'method' : 'function', name: match[1], className: owner?.symbol.name || null,
       file: file.path, line: index + 1, endLine: end, params,
       calls: extractCalls(body, owner?.symbol.name),
+      dataFlowSource: body,
+      dataFlowStartLine: signatureEnd + 2,
     });
     if (owner) owner.symbol.members.push(symbol.id);
   }
@@ -246,11 +263,13 @@ function parseBraceLanguage(file, symbols) {
     if (!name || seenLines.has(index)) continue;
     seenLines.add(index);
     const end = findBraceEnd(lines, index);
-    const body = lines.slice(index + 1, end).join('\n');
+    const body = lines.slice(index + 1, Math.max(index + 1, end - 1)).join('\n');
     const symbol = addSymbol(symbols, {
       kind: owner ? 'method' : 'function', name, className: owner?.symbol.name || null,
       file: file.path, line: index + 1, endLine: end, params: splitParams(rawParams),
       calls: extractCalls(body, owner?.symbol.name),
+      dataFlowSource: body,
+      dataFlowStartLine: index + 2,
     });
     if (owner) owner.symbol.members.push(symbol.id);
   }
@@ -352,7 +371,7 @@ export function generateCallTree(codeFiles = []) {
   }
   const relations = resolveRelations(symbols);
   return {
-    version: 2,
+    version: 3,
     generatedAt: new Date().toISOString(),
     filesAnalyzed: [...uniqueFiles.keys()],
     symbols,
@@ -364,6 +383,8 @@ export function generateCallTree(codeFiles = []) {
       functions: symbols.filter((symbol) => symbol.kind === 'function').length,
       methods: symbols.filter((symbol) => symbol.kind === 'method').length,
       calls: relations.filter((relation) => ['calls', 'constructs'].includes(relation.kind)).length,
+      dataNodes: symbols.reduce((sum, symbol) => sum + (symbol.dataFlow?.nodes?.length || 0), 0),
+      dataEdges: symbols.reduce((sum, symbol) => sum + (symbol.dataFlow?.edges?.length || 0), 0),
     },
   };
 }

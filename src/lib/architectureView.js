@@ -14,7 +14,7 @@ export function architectureIndexNeedsRelationRefresh(index) {
   if (!index || typeof index !== 'object') return false;
   const schemaVersion = Number(index.schemaVersion || 0);
   const relations = index.coverage?.relations;
-  return schemaVersion < 4 || !relations || typeof relations !== 'object';
+  return schemaVersion < 6 || !relations || typeof relations !== 'object';
 }
 
 function coverageNumber(...values) {

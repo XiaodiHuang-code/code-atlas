@@ -1,16 +1,17 @@
 import path from 'path';
 import { isDependencySource } from './dependencyGraph.js';
+import { AUTO_ARCHITECTURE_THRESHOLDS } from '../../shared/analysis/projectScale.js';
 
-export const ARCHITECTURE_SCHEMA_VERSION = 4;
+export const ARCHITECTURE_SCHEMA_VERSION = 6;
 export const ARCHITECTURE_RESOLVER_VERSION = 'module-boundaries-v2';
 
 const posix = path.posix;
 const LARGE_PROJECT_THRESHOLDS = Object.freeze({
-  fileCount: 2000,
-  sourceFileCount: 800,
-  moduleCount: 8,
-  analyzedBytes: 10 * 1024 * 1024,
-  fileEdgeCount: 3000,
+  fileCount: AUTO_ARCHITECTURE_THRESHOLDS.totalFiles,
+  sourceFileCount: AUTO_ARCHITECTURE_THRESHOLDS.sourceFiles,
+  moduleCount: AUTO_ARCHITECTURE_THRESHOLDS.modules,
+  analyzedBytes: AUTO_ARCHITECTURE_THRESHOLDS.analyzedBytes,
+  fileEdgeCount: AUTO_ARCHITECTURE_THRESHOLDS.fileEdges,
 });
 const DEPENDENCY_SECTIONS = Object.freeze([
   ['dependencies', 'runtime'],
@@ -1256,7 +1257,11 @@ export function buildArchitectureIndex(allFiles = [], codeFiles = [], dependency
   metric('module-count', finalModules.length, LARGE_PROJECT_THRESHOLDS.moduleCount);
   metric('analyzed-bytes', analyzedBytes, LARGE_PROJECT_THRESHOLDS.analyzedBytes);
   metric('file-edge-count', fileEdgeCount, LARGE_PROJECT_THRESHOLDS.fileEdgeCount);
-  if (relationGraphTruncated) largeProjectReasons.push({ code: 'truncated-analysis', value: true, threshold: false });
+  // Incomplete dependency evidence is not, by itself, a signal that the
+  // project is large. A small repository can be incomplete because a manifest
+  // is invalid/unsupported or a file fetch failed. Only resource exhaustion
+  // should make truncation influence the automatic mode recommendation.
+  if (resourceTruncated) largeProjectReasons.push({ code: 'truncated-analysis', value: true, threshold: false });
 
   const relationCoverage = {
     scanned: relationScannedSourceSet.size,

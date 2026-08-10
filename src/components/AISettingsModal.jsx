@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, BrainCircuit, Check, ChevronDown, Github, RefreshCw, Settings, Terminal, X } from 'lucide-react';
+import { AlertCircle, ArrowRight, BrainCircuit, Check, ChevronDown, Database, FolderSearch, Github, RefreshCw, Route, Server, Settings, Sparkles, Terminal, X } from 'lucide-react';
 import { getAIConfig, getAIModels, getAIProviderStatus, saveAIConfig } from '../api';
 import { useI18n } from '../i18n';
 import { filterModelCatalog } from '../lib/modelCatalog';
@@ -17,6 +17,7 @@ const EMPTY_CONFIG = {
   apiKeyPrefix: 'Bearer',
   temperature: 0.7,
   reasoningEffort: 'low',
+  autoFileOverview: true,
   aiCoreSelection: false,
   githubToken: '',
 };
@@ -156,6 +157,7 @@ export default function AISettingsModal({ isOpen, onClose }) {
     try {
       const saved = await saveAIConfig(config);
       setConfig((current) => ({ ...current, ...saved, apiKey: '', githubToken: '' }));
+      window.dispatchEvent(new CustomEvent('code-atlas-ai-config', { detail: saved }));
       setMessage(t('configSaved'));
       await checkStatus();
     } catch (err) { setError(`${t('saveFailed')}: ${err.message}`); }
@@ -170,6 +172,10 @@ export default function AISettingsModal({ isOpen, onClose }) {
     ? selectedModel.supportedReasoningEfforts
     : DEFAULT_REASONING;
   const completeReasoningOptions = [...new Set([config.reasoningEffort, ...reasoningOptions].filter(Boolean))];
+  const selectedProvider = providers.find((item) => item.id === config.provider);
+  const routeDestination = config.provider === 'codex'
+    ? `${selectedProvider?.label || t('codexSubscription')} · ${config.model || t('providerDefaultModel')}`
+    : `${config.baseURL || t('baseUrlNotSet')} · ${config.model || t('modelNotSet')}`;
 
   return (
     <div className="modal-overlay local-modal-overlay" onClick={onClose}>
@@ -229,6 +235,33 @@ export default function AISettingsModal({ isOpen, onClose }) {
               {usesApi && config.apiProtocol === 'chat-completions' && <Field label={t('temperature')} hint={t('currentValue', { value: config.temperature })}><input className="settings-range" type="range" min="0" max="1" step="0.1" value={config.temperature} onChange={(event) => update('temperature', Number(event.target.value))} /></Field>}
             </div>
 
+            <section className="ai-path-section" aria-labelledby="ai-path-title">
+              <header className="ai-path-heading">
+                <Route size={18} />
+                <div><strong id="ai-path-title">{t('aiProcessingPath')}</strong><small>{t('aiProcessingPathHint')}</small></div>
+              </header>
+              <div className="ai-path-flow">
+                <PathStep icon={FolderSearch} label={t('aiPathLocal')} detail={t('aiPathLocalDetail')} />
+                <ArrowRight className="ai-path-arrow" size={15} aria-hidden="true" />
+                <PathStep icon={Server} label={t('aiPathServer')} detail={t('aiPathServerDetail')} />
+                <ArrowRight className="ai-path-arrow" size={15} aria-hidden="true" />
+                <PathStep icon={Sparkles} label={t('aiPathProvider')} detail={routeDestination} />
+                <ArrowRight className="ai-path-arrow" size={15} aria-hidden="true" />
+                <PathStep icon={Database} label={t('aiPathStorage')} detail={t('aiPathStorageDetail')} />
+              </div>
+              <div className="ai-scope-list">
+                <div><span className="ai-scope-badge automatic">{t('aiPathAutomatic')}</span><p>{t('aiPathAutomaticDetail')}</p></div>
+                <div><span className="ai-scope-badge manual">{t('aiPathManual')}</span><p>{t('aiPathManualDetail')}</p></div>
+              </div>
+              <p className="ai-path-safety"><Check size={14} />{t('aiPathSafety')}</p>
+            </section>
+
+            <section className="ai-guide-setting">
+              <Sparkles size={19} />
+              <div><strong>{t('autoFileOverview')}</strong><small>{t('autoFileOverviewHint')}</small></div>
+              <label className="settings-switch"><input type="checkbox" checked={config.autoFileOverview} onChange={(event) => update('autoFileOverview', event.target.checked)} /><span /></label>
+            </section>
+
             <section className="ai-guide-setting">
               <BrainCircuit size={19} />
               <div><strong>{t('aiCoreSelection')}</strong><small>{t('aiCoreSelectionHint')}</small></div>
@@ -252,6 +285,10 @@ export default function AISettingsModal({ isOpen, onClose }) {
       </section>
     </div>
   );
+}
+
+function PathStep({ icon: Icon, label, detail }) {
+  return <article className="ai-path-step"><Icon size={16} /><div><strong>{label}</strong><small>{detail}</small></div></article>;
 }
 
 function ModelPicker({ value, models, loading, error, placeholder, onChange, t }) {

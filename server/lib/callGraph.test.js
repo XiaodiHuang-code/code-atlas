@@ -50,8 +50,14 @@ def main(raw):
     service = Service()
     return service.run(raw)
 ` }]);
-  assert.equal(data.version, 2);
-  assert.deepEqual(data.stats, { files: 1, classes: 1, functions: 2, methods: 1, calls: 2 });
+  assert.equal(data.version, 3);
+  assert.equal(data.stats.files, 1);
+  assert.equal(data.stats.classes, 1);
+  assert.equal(data.stats.functions, 2);
+  assert.equal(data.stats.methods, 1);
+  assert.equal(data.stats.calls, 2);
+  assert.ok(data.stats.dataNodes > 0);
+  assert.ok(data.stats.dataEdges > 0);
   const service = data.symbols.find((symbol) => symbol.kind === 'class' && symbol.name === 'Service');
   const run = data.symbols.find((symbol) => symbol.kind === 'method' && symbol.name === 'run');
   const normalize = data.symbols.find((symbol) => symbol.kind === 'function' && symbol.name === 'normalize');
@@ -59,6 +65,8 @@ def main(raw):
   assert.ok(data.relations.some((relation) => relation.kind === 'contains' && relation.from === service.id && relation.to === run.id));
   assert.ok(data.relations.some((relation) => relation.kind === 'calls' && relation.from === run.id && relation.to === normalize.id));
   assert.ok(data.relations.some((relation) => relation.kind === 'constructs' && relation.to === service.id));
+  assert.ok(run.dataFlow.nodes.some((node) => node.kind === 'input' && node.name === 'value'));
+  assert.ok(run.dataFlow.nodes.some((node) => node.kind === 'output'));
 });
 
 test('buildCallGraph supports project and current-file scopes', () => {

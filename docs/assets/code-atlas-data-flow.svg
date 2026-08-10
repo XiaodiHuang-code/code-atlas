@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675" role="img" aria-labelledby="title desc">
+  <title id="title">Code Atlas data-flow view</title>
+  <desc id="desc">A dark Code Atlas workspace showing an input flowing through a transform and state write into a side effect and output.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#0d100e"/>
+      <stop offset="1" stop-color="#121713"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#273029" stroke-width="1" opacity=".55"/>
+    </pattern>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
+      <path d="M0 0L10 5 0 10Z" fill="#6ca47d"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="675" rx="18" fill="url(#bg)"/>
+  <rect x="1" y="1" width="1198" height="673" rx="17" fill="none" stroke="#303832" stroke-width="2"/>
+
+  <rect x="1" y="1" width="1198" height="55" rx="17" fill="#151815"/>
+  <path d="M1 55H1199" stroke="#2e342f"/>
+  <g fill="none" stroke="#a7b9ac" stroke-width="2">
+    <circle cx="27" cy="27" r="4"/><circle cx="42" cy="17" r="4"/><circle cx="42" cy="38" r="4"/>
+    <path d="M30 25L38 19M30 29L38 36"/>
+  </g>
+  <text x="58" y="34" fill="#e7ece8" font-family="Arial, sans-serif" font-size="17" font-weight="700">Code Atlas · Project call graph</text>
+  <text x="1172" y="33" fill="#707a72" font-family="Arial, sans-serif" font-size="12" text-anchor="end">local-first · source verified</text>
+
+  <rect x="1" y="56" width="1198" height="58" fill="#111411"/>
+  <rect x="19" y="69" width="174" height="32" rx="8" fill="#181c19" stroke="#39433c"/>
+  <rect x="22" y="72" width="76" height="26" rx="6" fill="#1b1e1b"/>
+  <text x="60" y="90" text-anchor="middle" fill="#747e76" font-family="Arial, sans-serif" font-size="12">Call flow</text>
+  <rect x="100" y="72" width="90" height="26" rx="6" fill="#29372e" stroke="#61806b"/>
+  <text x="145" y="90" text-anchor="middle" fill="#d6e6da" font-family="Arial, sans-serif" font-size="12" font-weight="700">Data flow</text>
+  <rect x="210" y="69" width="260" height="32" rx="8" fill="#141714" stroke="#303630"/>
+  <text x="228" y="90" fill="#69716b" font-family="Arial, sans-serif" font-size="12">Search symbols, files, inputs…</text>
+  <rect x="488" y="69" width="104" height="32" rx="8" fill="#171a17" stroke="#303630"/>
+  <text x="540" y="90" text-anchor="middle" fill="#98a199" font-family="Arial, sans-serif" font-size="12">All folders</text>
+  <rect x="608" y="69" width="104" height="32" rx="8" fill="#171a17" stroke="#303630"/>
+  <text x="660" y="90" text-anchor="middle" fill="#98a199" font-family="Arial, sans-serif" font-size="12">All symbols</text>
+  <rect x="735" y="69" width="124" height="32" rx="16" fill="#17221b" stroke="#44604d"/>
+  <text x="797" y="90" text-anchor="middle" fill="#a9c6b1" font-family="Arial, sans-serif" font-size="12">trace: analyze</text>
+
+  <rect x="1" y="114" width="872" height="560" fill="url(#grid)"/>
+  <path d="M362 229C362 258 362 265 362 291" fill="none" stroke="#6ca47d" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M362 371C362 407 245 400 245 440" fill="none" stroke="#6ca47d" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M362 371C362 407 478 400 478 440" fill="none" stroke="#6ca47d" stroke-width="2" marker-end="url(#arrow)"/>
+  <path d="M478 520C478 552 593 546 593 574" fill="none" stroke="#8d68a9" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <g transform="translate(267 150)">
+    <rect width="190" height="80" rx="12" fill="#17212a" stroke="#5d86a5" stroke-width="2" filter="url(#glow)"/>
+    <text x="14" y="21" fill="#7da1bc" font-family="Arial, sans-serif" font-size="10" font-weight="700">INPUT</text>
+    <text x="176" y="21" text-anchor="end" fill="#71808a" font-family="monospace" font-size="10">L42</text>
+    <text x="14" y="47" fill="#eef5f0" font-family="monospace" font-size="15" font-weight="700">source</text>
+    <text x="14" y="66" fill="#8d9991" font-family="monospace" font-size="11">parameter</text>
+  </g>
+
+  <g transform="translate(267 292)">
+    <rect width="190" height="80" rx="12" fill="#1b211d" stroke="#66816d" stroke-width="2"/>
+    <text x="14" y="21" fill="#86a18d" font-family="Arial, sans-serif" font-size="10" font-weight="700">TRANSFORM</text>
+    <text x="176" y="21" text-anchor="end" fill="#718078" font-family="monospace" font-size="10">L43</text>
+    <text x="14" y="47" fill="#eef5f0" font-family="monospace" font-size="15" font-weight="700">parsed</text>
+    <text x="14" y="66" fill="#8d9991" font-family="monospace" font-size="11">parse(source)</text>
+  </g>
+
+  <g transform="translate(150 441)">
+    <rect width="190" height="80" rx="12" fill="#252118" stroke="#a78b4d" stroke-width="2"/>
+    <text x="14" y="21" fill="#c6a85f" font-family="Arial, sans-serif" font-size="10" font-weight="700">STATE WRITE</text>
+    <text x="176" y="21" text-anchor="end" fill="#827960" font-family="monospace" font-size="10">L44</text>
+    <text x="14" y="47" fill="#eef5f0" font-family="monospace" font-size="15" font-weight="700">this.value</text>
+    <text x="14" y="66" fill="#9e967f" font-family="monospace" font-size="11">parsed</text>
+  </g>
+
+  <g transform="translate(383 441)">
+    <rect width="190" height="80" rx="12" fill="#281b1b" stroke="#a36060" stroke-width="2"/>
+    <text x="14" y="21" fill="#c17878" font-family="Arial, sans-serif" font-size="10" font-weight="700">SIDE EFFECT</text>
+    <text x="176" y="21" text-anchor="end" fill="#8c6f6f" font-family="monospace" font-size="10">L45</text>
+    <text x="14" y="47" fill="#eef5f0" font-family="monospace" font-size="15" font-weight="700">repository.save</text>
+    <text x="14" y="66" fill="#a28d8d" font-family="monospace" font-size="11">parsed</text>
+  </g>
+
+  <g transform="translate(498 575)">
+    <rect width="190" height="70" rx="12" fill="#211b29" stroke="#8d68a9" stroke-width="2"/>
+    <text x="14" y="21" fill="#a989c0" font-family="Arial, sans-serif" font-size="10" font-weight="700">OUTPUT</text>
+    <text x="176" y="21" text-anchor="end" fill="#7f708a" font-family="monospace" font-size="10">L46</text>
+    <text x="14" y="47" fill="#eef5f0" font-family="monospace" font-size="15" font-weight="700">return parsed</text>
+  </g>
+
+  <rect x="873" y="114" width="326" height="560" fill="#171917"/>
+  <path d="M873 114V674" stroke="#303630"/>
+  <text x="900" y="153" fill="#7f8981" font-family="Arial, sans-serif" font-size="11">FUNCTION</text>
+  <text x="900" y="181" fill="#edf2ee" font-family="monospace" font-size="21" font-weight="700">analyze</text>
+  <text x="900" y="207" fill="#6f7871" font-family="monospace" font-size="11">src/analyzer.js · L42–46</text>
+  <path d="M900 229H1172" stroke="#2d322e"/>
+  <text x="900" y="261" fill="#c7d0c9" font-family="Arial, sans-serif" font-size="13" font-weight="700">Data flow &amp; state changes</text>
+  <text x="900" y="288" fill="#7e8880" font-family="Arial, sans-serif" font-size="12">5 nodes · 4 verified flows</text>
+  <g font-family="Arial, sans-serif" font-size="11">
+    <rect x="900" y="310" width="8" height="8" rx="2" fill="#5d86a5"/><text x="916" y="318" fill="#9aa59d">Input 1</text>
+    <rect x="975" y="310" width="8" height="8" rx="2" fill="#66816d"/><text x="991" y="318" fill="#9aa59d">Transform 1</text>
+    <rect x="1082" y="310" width="8" height="8" rx="2" fill="#a78b4d"/><text x="1098" y="318" fill="#9aa59d">State 1</text>
+    <rect x="900" y="335" width="8" height="8" rx="2" fill="#a36060"/><text x="916" y="343" fill="#9aa59d">Effect 1</text>
+    <rect x="975" y="335" width="8" height="8" rx="2" fill="#8d68a9"/><text x="991" y="343" fill="#9aa59d">Output 1</text>
+  </g>
+  <rect x="900" y="372" width="272" height="38" rx="8" fill="#223027" stroke="#536f5b"/>
+  <text x="1036" y="396" text-anchor="middle" fill="#c5d8ca" font-family="Arial, sans-serif" font-size="12" font-weight="700">Open source at selected line</text>
+  <path d="M900 438H1172" stroke="#2d322e"/>
+  <text x="900" y="470" fill="#c7d0c9" font-family="Arial, sans-serif" font-size="13" font-weight="700">AI responsibility analysis</text>
+  <rect x="900" y="492" width="272" height="102" rx="10" fill="#1c1f1c" stroke="#303630"/>
+  <text x="916" y="520" fill="#90a497" font-family="Arial, sans-serif" font-size="11" font-weight="700">Verified context only</text>
+  <text x="916" y="545" fill="#929a94" font-family="Arial, sans-serif" font-size="11">Explain responsibility, contracts,</text>
+  <text x="916" y="564" fill="#929a94" font-family="Arial, sans-serif" font-size="11">callers, callees, and output destination.</text>
+</svg>

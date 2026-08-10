@@ -25,6 +25,14 @@ test('refreshes old architecture snapshots when a source is available to rescan'
   assert.equal(architectureIndexNeedsRelationRefresh({
     schemaVersion: 4,
     coverage: { relations: { scanned: 20, total: 20 } },
+  }), true);
+  assert.equal(architectureIndexNeedsRelationRefresh({
+    schemaVersion: 5,
+    coverage: { relations: { scanned: 20, total: 20 } },
+  }), true);
+  assert.equal(architectureIndexNeedsRelationRefresh({
+    schemaVersion: 6,
+    coverage: { relations: { scanned: 20, total: 20 } },
   }), false);
   assert.equal(architectureIndexNeedsRelationRefresh(null), false);
 });

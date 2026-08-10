@@ -34,7 +34,7 @@ export function dependencyGraphCacheKey({
   analysisPreference,
   maxFiles,
 }) {
-  return `${ref}:${pushedAt || 'unknown'}:${scopeKey}:${analysisPreference}:max-files-${maxFiles}:scanner-${DEPENDENCY_SCANNER_VERSION}:v19-relation-scan`;
+  return `${ref}:${pushedAt || 'unknown'}:${scopeKey}:${analysisPreference}:max-files-${maxFiles}:scanner-${DEPENDENCY_SCANNER_VERSION}:v21-large-project-mode`;
 }
 
 export function shouldCacheDependencyResult({ mode, selectedFetchComplete = true }) {

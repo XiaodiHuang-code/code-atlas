@@ -553,14 +553,14 @@ export async function getAIConfig() {
 // 保存 AI 配置到后端
 export async function saveAIConfig({
   provider, baseURL, apiKey, model, apiProtocol, modelsPath, apiKeyHeader,
-  apiKeyPrefix, temperature, reasoningEffort, aiCoreSelection, githubToken,
+  apiKeyPrefix, temperature, reasoningEffort, autoFileOverview, aiCoreSelection, githubToken,
 }) {
   const response = await fetch(`${API_BASE}/api/config/ai`, {
     method: 'POST',
     headers: jsonHeaders(),
     body: JSON.stringify({
       provider, baseURL, apiKey, model, apiProtocol, modelsPath, apiKeyHeader,
-      apiKeyPrefix, temperature, reasoningEffort, aiCoreSelection, githubToken,
+      apiKeyPrefix, temperature, reasoningEffort, autoFileOverview, aiCoreSelection, githubToken,
     }),
   });
   const data = await response.json();

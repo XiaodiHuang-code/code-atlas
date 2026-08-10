@@ -58,6 +58,7 @@ export function getAIConfig() {
     apiKeyPrefix: fileConfig.apiKeyPrefix ?? process.env.AI_KEY_PREFIX ?? 'Bearer',
     temperature: fileConfig.temperature !== undefined ? fileConfig.temperature : (parseFloat(process.env.AI_TEMPERATURE) || 0.7),
     reasoningEffort,
+    autoFileOverview: booleanValue(fileConfig.autoFileOverview, booleanValue(process.env.AI_AUTO_FILE_OVERVIEW, true)),
     aiCoreSelection: booleanValue(fileConfig.aiCoreSelection, booleanValue(process.env.AI_CORE_SELECTION, false)),
     codexModel: provider === 'codex' ? (model || process.env.CODEX_MODEL || DEFAULT_MODEL) : (process.env.CODEX_MODEL || ''),
     codexTransport: process.env.CODEX_TRANSPORT === 'websocket' ? 'websocket' : 'http',
@@ -79,6 +80,7 @@ export function saveAIConfig({
   apiKeyPrefix,
   temperature,
   reasoningEffort,
+  autoFileOverview,
   aiCoreSelection,
   githubToken,
 }) {
@@ -95,6 +97,7 @@ export function saveAIConfig({
   if (apiKeyPrefix !== undefined) updated.apiKeyPrefix = String(apiKeyPrefix).trim();
   if (temperature !== undefined) updated.temperature = temperature;
   if (reasoningEffort !== undefined) updated.reasoningEffort = reasoningEffort;
+  if (autoFileOverview !== undefined) updated.autoFileOverview = Boolean(autoFileOverview);
   if (aiCoreSelection !== undefined) updated.aiCoreSelection = Boolean(aiCoreSelection);
   if (typeof githubToken === 'string' && githubToken.trim()) updated.githubToken = githubToken.trim();
   saveFileConfig(updated);
@@ -116,6 +119,7 @@ export function getAIConfigPublic() {
     apiKeyPrefix: cfg.apiKeyPrefix,
     temperature: cfg.temperature,
     reasoningEffort: cfg.reasoningEffort,
+    autoFileOverview: cfg.autoFileOverview,
     aiCoreSelection: cfg.aiCoreSelection,
     githubToken: '',
     hasGithubToken: Boolean(cfg.githubToken),

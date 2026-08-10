@@ -1,8 +1,8 @@
-import { useEffect, useCallback, useRef } from 'react';
+import { useEffect, useCallback, useRef, useState } from 'react';
 import {
   searchGitHubProjects, getTrendingGitHubProjects, getFileContent, explainFile, chatAboutCode,
   parsePythonDependencies, getDependencyGraph, getFileOverviewDescriptions, analyzeLocalProject, analyzeLocalModule,
-  explainArchitectureModule, reviewCode, replyToReview,
+  explainArchitectureModule, reviewCode, replyToReview, getAIConfig,
 } from '../api';
 import { generateCallTree, isSymbolSource } from '../../shared/analysis/symbolGraph.js';
 import { prepareLocalDirectory, prepareLocalZip } from '../lib/localProject';
@@ -14,6 +14,7 @@ import {
   scopeDependencyGraph,
   selectModuleAnalysisPaths,
 } from '../lib/architectureView';
+import { AUTO_ARCHITECTURE_THRESHOLDS } from '../../shared/analysis/projectScale.js';
 import {
   getProjectCache,
   isProjectSnapshotCompatible,
@@ -70,6 +71,7 @@ import {
  */
 export function useAppActions(s) {
   const { language, t } = useI18n();
+  const [autoFileOverview, setAutoFileOverview] = useState(null);
   const reviewRequestSequenceRef = useRef(0);
   const replyRequestSequenceRef = useRef(0);
   const architectureModuleRequestSequenceRef = useRef(0);
@@ -92,6 +94,20 @@ export function useAppActions(s) {
   fileContentsRef.current = s.fileContents;
   reviewThreadsRef.current = s.reviewThreadsByFile;
   reviewSessionsRef.current = s.reviewSessions;
+
+  useEffect(() => {
+    let active = true;
+    const applyConfig = (config) => {
+      if (active) setAutoFileOverview(config?.autoFileOverview !== false);
+    };
+    getAIConfig().then(applyConfig).catch(() => applyConfig({ autoFileOverview: true }));
+    const handleConfigChange = (event) => applyConfig(event.detail || {});
+    window.addEventListener('code-atlas-ai-config', handleConfigChange);
+    return () => {
+      active = false;
+      window.removeEventListener('code-atlas-ai-config', handleConfigChange);
+    };
+  }, []);
 
   const cancelArchitectureAnalysis = useCallback(() => {
     architectureAnalysisEpochRef.current += 1;
@@ -1693,7 +1709,7 @@ export function useAppActions(s) {
   const currentExplanation = s.codeFiles[s.activeFileIndex] ? s.fileExplanations[s.codeFiles[s.activeFileIndex].path] : null;
 
   // ---- 项目符号调用图 ----
-  // 优先读取快照中的 v2 调用图；缺少时根据已加载源码构建。
+  // 优先读取带数据流的 v3 符号图；旧缓存缺少变量流向，需要重新构建。
   useEffect(() => {
     if (s.loading) return;
     const architectureIndex = projectArchitectureIndex(s.repoData, s.fileOverviewData);
@@ -1702,11 +1718,11 @@ export function useAppActions(s) {
       if (s.callTreeLoading) s.setCallTreeLoading(false);
       return;
     }
-    if (s.callTreeData?.version === 2) return;
+    if (s.callTreeData?.version === 3) return;
     const embedded = s.repoData?.callTreeData
       || s.fileOverviewData?.callTreeData
       || s.repoData?.dependencyGraph?.callTreeData;
-    if (embedded?.version === 2 || embedded?.symbols) {
+    if (embedded?.version === 3) {
       s.setCallTreeData(embedded);
       s.setCallTreeLoading(false);
       return;
@@ -1803,7 +1819,8 @@ export function useAppActions(s) {
         });
         const knownFiles = Object.entries(s.fileContents || {}).map(([path, content]) => ({ path, content })).filter((file) => isSymbolSource(file.path));
         const requestedArchitecture = s.selectedRepo?.analysisPreference === 'architecture'
-          || (s.selectedRepo?.analysisPreference !== 'standard' && sourceFiles.length >= 800);
+          || (s.selectedRepo?.analysisPreference !== 'standard'
+            && sourceFiles.length >= AUTO_ARCHITECTURE_THRESHOLDS.sourceFiles);
         s.setCallTreeData(!requestedArchitecture && knownFiles.length ? generateCallTree(knownFiles) : null);
         s.setCallTreeLoading(false);
       });
@@ -1843,6 +1860,7 @@ export function useAppActions(s) {
     }
     if ((overview.aiDescriptionStatus === 'loading' && overview.aiDescriptionProjectKey === analysisProjectKey)
       || (overview.aiDescriptionStatus === 'error' && overview.aiDescriptionVersion === descriptionVersion)) return;
+    if (autoFileOverview !== true) return;
 
     s.setFileOverviewData((prev) => prev ? {
       ...prev,
@@ -1876,7 +1894,7 @@ export function useAppActions(s) {
     });
   }, [
     s.fileOverviewData, s.selectedRepo, s.projectCacheKey, s.repoData,
-    s.fileContents, s.codeFiles, language,
+    s.fileContents, s.codeFiles, language, autoFileOverview,
   ]);
 
   return {

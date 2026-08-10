@@ -53,7 +53,7 @@ test('discovers workspace packages, assigns files to the deepest manifest, and a
 
   const index = buildArchitectureIndex(allFiles, codeFiles, dependencyGraph);
 
-  assert.equal(index.schemaVersion, 4);
+  assert.equal(index.schemaVersion, 6);
   assert.equal(index.fileToModule['packages/app/src/index.ts'], 'module:packages/app');
   assert.equal(
     index.fileToModule['packages/app/plugins/formatter/src/index.ts'],
@@ -191,8 +191,9 @@ test('reports missing and invalid manifests without losing their package boundar
     skippedByResourceLimit: 0,
   });
   assert.equal(index.coverage.complete, false);
-  assert.equal(index.profile.largeProject, true);
-  assert.ok(index.profile.largeProjectReasons.some((reason) => reason.code === 'truncated-analysis'));
+  assert.equal(index.profile.largeProject, false);
+  assert.equal(index.profile.recommendedMode, 'standard');
+  assert.ok(!index.profile.largeProjectReasons.some((reason) => reason.code === 'truncated-analysis'));
   assert.equal(index.diagnostics.invalidManifests[0].path, 'package.json');
   assert.deepEqual(index.diagnostics.missingManifestContents, ['packages/a/package.json']);
 });
@@ -591,15 +592,15 @@ test('marks unsupported module manifests and missing workspace protocol targets 
   assert.equal(missingWorkspace.coverage.complete, false);
 });
 
-test('recommends architecture mode at the inclusive eight-module boundary', () => {
-  const manifests = Array.from({ length: 8 }, (_, index) => `packages/p${index}/package.json`);
+test('recommends architecture mode at the inclusive thirty-two-module boundary', () => {
+  const manifests = Array.from({ length: 32 }, (_, index) => `packages/p${index}/package.json`);
   const index = buildArchitectureIndex(
     manifests,
     manifests.map((manifestPath, index) => packageFile(manifestPath, { name: `p${index}` })),
     { files: [], dependencies: {}, stats: {} },
   );
 
-  assert.equal(index.profile.moduleCount, 8);
+  assert.equal(index.profile.moduleCount, 32);
   assert.equal(index.profile.recommendedMode, 'architecture');
   assert.ok(index.profile.largeProjectReasons.some((reason) => reason.code === 'module-count'));
 });

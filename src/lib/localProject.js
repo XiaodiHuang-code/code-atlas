@@ -4,6 +4,7 @@ import {
   isDependencySourcePath,
   scanDependencyFile,
 } from '../../shared/analysis/dependencyScanner.js';
+import { AUTO_ARCHITECTURE_THRESHOLDS } from '../../shared/analysis/projectScale.js';
 import { registerPreparedLocalProject } from './localProjectSourceRegistry.js';
 
 export const LOCAL_IMPORT_LIMITS = Object.freeze({
@@ -53,9 +54,9 @@ const SOURCE_EXTENSIONS = new Set([
 ]);
 
 const ARCHITECTURE_THRESHOLDS = Object.freeze({
-  totalFiles: 2000,
-  sourceFiles: 800,
-  declaredModules: 8,
+  totalFiles: AUTO_ARCHITECTURE_THRESHOLDS.totalFiles,
+  sourceFiles: AUTO_ARCHITECTURE_THRESHOLDS.sourceFiles,
+  declaredModules: AUTO_ARCHITECTURE_THRESHOLDS.modules,
 });
 
 const IGNORED_SEGMENTS = new Set([

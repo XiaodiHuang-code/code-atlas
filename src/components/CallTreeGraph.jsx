@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown, ChevronRight, FileCode2, GitBranch, RotateCcw, X,
+  ChevronDown, ChevronRight, Database, FileCode2, GitBranch, Network, RotateCcw, X,
 } from 'lucide-react';
 import { buildCallGraph, normalizeCallGraphData, selectCallGraphScope } from '../lib/callGraph';
+import { buildDataFlowGraph } from '../lib/dataFlowGraph';
 import { isCurrentSymbolAnalysis } from '../lib/symbolAnalysis';
 import { useI18n } from '../i18n';
 import { getFunctionOverview } from '../api';
@@ -49,6 +50,7 @@ export default function CallTreeGraph({
   const { t } = useI18n();
   const [hoveredId, setHoveredId] = useState(null);
   const [selectedId, setSelectedId] = useState(null);
+  const [flowView, setFlowView] = useState('calls');
   const [traceMode, setTraceMode] = useState('transitive');
   const [includeProjectContext, setIncludeProjectContext] = useState(false);
   const [query, setQuery] = useState('');
@@ -208,6 +210,9 @@ export default function CallTreeGraph({
     [graph.nodes],
   );
   const selected = selectedId ? scopeNodeMap[selectedId] : null;
+  const dataGraph = useMemo(() => buildDataFlowGraph(selected?.dataFlow, {
+    containerWidth,
+  }), [selected?.dataFlow, containerWidth]);
 
   useEffect(() => {
     if (selectedId && !scopeNodeMap[selectedId]) setSelectedId(null);
@@ -622,6 +627,14 @@ export default function CallTreeGraph({
       </div>
 
       <div className="fog-toolbar">
+        <div className="call-flow-view-toggle" aria-label={t('flowViewMode')}>
+          <button type="button" className={flowView === 'calls' ? 'active' : ''} onClick={() => setFlowView('calls')}>
+            <GitBranch size={13} />{t('callFlowView')}
+          </button>
+          <button type="button" className={flowView === 'data' ? 'active' : ''} onClick={() => setFlowView('data')}>
+            <Database size={13} />{t('dataFlowView')}
+          </button>
+        </div>
         <GraphSearchBox
           query={query}
           onQueryChange={setQuery}
@@ -663,9 +676,11 @@ export default function CallTreeGraph({
           </button>
         )}
         <span className="fog-coverage">
-          {t('callGraphCoverage', { shown: graph.nodes.length, total: scopeModel.nodes.length })}{graph.truncated ? t('truncated') : ''}
+          {flowView === 'calls'
+            ? `${t('callGraphCoverage', { shown: graph.nodes.length, total: scopeModel.nodes.length })}${graph.truncated ? t('truncated') : ''}`
+            : t('dataFlowCoverage', { nodes: dataGraph.nodes.length, edges: dataGraph.edges.length })}
         </span>
-        <span className="call-flow-direction">{t('callGraphDirection')}</span>
+        <span className="call-flow-direction">{t(flowView === 'calls' ? 'callGraphDirection' : 'dataFlowDirection')}</span>
       </div>
 
       <div
@@ -682,6 +697,20 @@ export default function CallTreeGraph({
           onLostPointerCapture={handleLostPointerCapture}
           style={{ cursor: dragging ? 'grabbing' : 'grab' }}
         >
+          {flowView === 'data' ? (
+            <DataFlowCanvas
+              graph={dataGraph}
+              symbol={selected}
+              viewportHeight={viewportHeight}
+              onOpenLine={(line) => onFileClick?.(selected.file, {
+                name: selected.name,
+                className: selected.className,
+                kind: selected.kind,
+                line,
+              })}
+              t={t}
+            />
+          ) : <>
           <svg
             ref={svgRef}
             width={graph.width || containerWidth}
@@ -839,6 +868,7 @@ export default function CallTreeGraph({
               <div className="fog-tooltip-help">{t('symbolNodeHelp')}</div>
             </div>
           )}
+          </>}
         </div>
 
         {!detailsCollapsed && (
@@ -873,6 +903,8 @@ export default function CallTreeGraph({
                   {selected.params?.length > 0 && <div className="fog-symbol-list"><code>{t('parameters')}: {selected.params.join(', ')}</code></div>}
                   {selected.bases?.length > 0 && <div className="fog-symbol-list muted"><code>{t('inherits')}: {selected.bases.join(', ')}</code></div>}
                 </section>
+
+                <DataFlowSummary dataFlow={selected.dataFlow} t={t} onShow={() => setFlowView('data')} />
 
                 <section className="fog-detail-section fog-ai-analysis call-graph-analysis">
                   <h5>{t('symbolResponsibility')}</h5>
@@ -936,6 +968,93 @@ export default function CallTreeGraph({
         </div>
       )}
     </div>
+  );
+}
+
+const DATA_FLOW_KINDS = ['input', 'transform', 'state', 'effect', 'output'];
+
+function dataKindLabel(t, kind) {
+  return t(`dataFlowKind${kind.charAt(0).toUpperCase()}${kind.slice(1)}`);
+}
+
+function DataFlowCanvas({ graph, symbol, viewportHeight, onOpenLine, t }) {
+  if (!symbol) {
+    return <div className="call-flow-empty data-flow-empty"><Database size={30} /><strong>{t('selectSymbolForDataFlow')}</strong><span>{t('selectSymbolForDataFlowHint')}</span></div>;
+  }
+  if (!graph.nodes.length) {
+    return <div className="call-flow-empty data-flow-empty"><Database size={30} /><strong>{t('noDataFlow')}</strong><span>{t('noDataFlowHint')}</span></div>;
+  }
+  const nodeMap = Object.fromEntries(graph.nodes.map((node) => [node.id, node]));
+  const height = Math.max(viewportHeight, graph.height);
+  return (
+    <div className="data-flow-stage">
+      <svg width={graph.width} height={height} viewBox={`0 0 ${graph.width} ${height}`} className="fog-svg data-flow-svg" aria-label={t('dataFlowForSymbol', { symbol: symbol.label })}>
+        <defs>
+          <marker id="dataFlowArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M 0 0 L 8 4 L 0 8 z" fill="#6ca47d" />
+          </marker>
+        </defs>
+        {graph.edges.map((edge) => {
+          const from = nodeMap[edge.from];
+          const to = nodeMap[edge.to];
+          if (!from || !to) return null;
+          const startY = from.y + from.height;
+          const endY = to.y;
+          const midY = (startY + endY) / 2;
+          const path = `M ${from.cx} ${startY} C ${from.cx} ${midY}, ${to.cx} ${midY}, ${to.cx} ${endY}`;
+          return (
+            <g key={edge.id} className={`data-flow-edge edge-${edge.kind}`}>
+              <path d={path} markerEnd="url(#dataFlowArrow)" />
+              {edge.label && <text x={(from.cx + to.cx) / 2} y={midY - 5} textAnchor="middle">{edge.label}</text>}
+            </g>
+          );
+        })}
+        {graph.nodes.map((node) => (
+          <g
+            key={node.id}
+            className={`data-flow-node kind-${node.kind}`}
+            transform={`translate(${node.x}, ${node.y})`}
+            role="button"
+            tabIndex={0}
+            aria-label={`${dataKindLabel(t, node.kind)} ${node.label} · L${node.line || '?'}`}
+            onDoubleClick={() => onOpenLine(node.line)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') onOpenLine(node.line);
+            }}
+          >
+            <rect width={node.width} height={node.height} rx="10" />
+            <text x="13" y="20" className="data-flow-node-kind">{dataKindLabel(t, node.kind)}</text>
+            <text x="13" y="42" className="data-flow-node-label">{node.label.length > 22 ? `${node.label.slice(0, 21)}…` : node.label}</text>
+            <text x="13" y="60" className="data-flow-node-operation">{node.operation?.length > 25 ? `${node.operation.slice(0, 24)}…` : node.operation || node.evidence}</text>
+            <text x={node.width - 12} y="20" textAnchor="end" className="data-flow-node-line">L{node.line || '?'}</text>
+          </g>
+        ))}
+      </svg>
+      <div className="data-flow-legend">
+        {DATA_FLOW_KINDS.map((kind) => <span key={kind} className={`kind-${kind}`}><i />{dataKindLabel(t, kind)}</span>)}
+        <small>{t('dataFlowNodeHelp')}</small>
+      </div>
+    </div>
+  );
+}
+
+function DataFlowSummary({ dataFlow, t, onShow }) {
+  const nodes = dataFlow?.nodes || [];
+  const edges = dataFlow?.edges || [];
+  const counts = Object.fromEntries(DATA_FLOW_KINDS.map((kind) => [kind, nodes.filter((node) => node.kind === kind).length]));
+  return (
+    <section className="fog-detail-section data-flow-summary">
+      <h5>{t('dataFlowTitle')} <span>{t('staticExtract')}</span></h5>
+      {nodes.length ? (
+        <>
+          <p className="fog-detail-meta">{t('dataFlowSummary', { nodes: nodes.length, edges: edges.length })}</p>
+          <div className="data-flow-counts">
+            {DATA_FLOW_KINDS.filter((kind) => counts[kind]).map((kind) => <span key={kind} className={`kind-${kind}`}><i />{dataKindLabel(t, kind)} {counts[kind]}</span>)}
+          </div>
+          <button type="button" className="data-flow-open" onClick={onShow}><Network size={13} />{t('openDataFlow')}</button>
+        </>
+      ) : <p className="fog-detail-empty">{t('noDataFlowHint')}</p>}
+    </section>
   );
 }
 

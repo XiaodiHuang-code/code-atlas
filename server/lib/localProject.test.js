@@ -238,8 +238,11 @@ test('rejects ZIP path traversal and server-side paths outside the project', asy
   }), /依赖声明路径不正确/);
 });
 
-test('large local inventories switch to architecture mode instead of failing at 3000 files', () => {
-  const allFiles = ['src/main.ts', ...Array.from({ length: 3000 }, (_, index) => `assets/item-${index}.txt`)];
+test('only very large local inventories switch to architecture mode automatically', () => {
+  const ordinaryFiles = ['src/main.ts', ...Array.from({ length: 2999 }, (_, index) => `assets/item-${index}.txt`)];
+  assert.equal(profileLocalProject(ordinaryFiles).recommendedMode, 'standard');
+
+  const allFiles = ['src/main.ts', ...Array.from({ length: 9999 }, (_, index) => `assets/item-${index}.txt`)];
   const profile = profileLocalProject(allFiles);
   assert.equal(profile.recommendedMode, 'architecture');
 
@@ -257,8 +260,8 @@ test('large local inventories switch to architecture mode instead of failing at 
 });
 
 test('local automatic mode uses the same inclusive large-project boundary as the server', () => {
-  const allFiles = ['src/main.ts', ...Array.from({ length: 1999 }, (_, index) => `assets/item-${index}.txt`)];
-  assert.equal(allFiles.length, 2000);
+  const allFiles = ['src/main.ts', ...Array.from({ length: 9999 }, (_, index) => `assets/item-${index}.txt`)];
+  assert.equal(allFiles.length, 10000);
   assert.equal(profileLocalProject(allFiles).recommendedMode, 'architecture');
 });
 

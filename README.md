@@ -1,43 +1,53 @@
 # Code Atlas
 
 <p align="center">
-  <img src="public/code-atlas-mark.svg" width="88" alt="Code Atlas 标志" />
+  <img src="public/code-atlas-mark.svg" width="88" alt="Code Atlas mark" />
 </p>
 
 <p align="center">
-  本地优先的 AI 代码库理解工作台：在一处追踪文件结构、依赖关系、符号调用、AI 职责说明和项目对话。
+  A local-first AI workbench for tracing file structure, dependencies, symbol calls, AI-generated responsibilities, and project conversations in one place.
 </p>
 
 <p align="center">
-  <a href="README_EN.md">English</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="docs/ARCHITECTURE.md">架构说明</a>
+  <img alt="MIT License" src="https://img.shields.io/badge/license-MIT-6c8b75" />
+  <img alt="Node.js 20.12+" src="https://img.shields.io/badge/Node.js-20.12%2B-43853d" />
+  <img alt="React 18" src="https://img.shields.io/badge/React-18-61dafb" />
 </p>
 
-## 产品能力
+<p align="center">
+  <a href="README_ZH.md">中文</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a>
+</p>
 
-- 从本地文件夹、本地 ZIP 或 GitHub 仓库导入项目。
-- 保留完整文件树，并标识核心文件、源码类型和不可读取文件。
-- 分析 JavaScript/TypeScript、Python、Go、Rust、Java/Kotlin、C/C++、Vue/Svelte、Shell、YAML、Notebook 等项目内引用。
-- 在依赖图中搜索路径、符号、职责、输入和输出，追踪直接关系、完整链路、循环依赖与孤立文件。
-- 在项目级或当前文件范围查看类、函数、方法及跨文件调用关系。
-- 让所选模型生成文件职责、符号级上下游契约、文件解读和项目阅读路线。
-- 针对当前文件持续对话，并按文件恢复历史上下文。
-- 在源码行上添加只读评论，或让 AI 审查当前文件/选中代码；审查线程支持回复、定位与标记已处理，但不会修改源码。
-- 生成前置知识、模拟选中代码，并可视化常见张量和维度变化。
-- 将项目结构、AI 分析、审查评论、已打开文件和对话永久保存在浏览器 IndexedDB 中，直到用户主动删除。
-- 支持中文/English 与完整亮色、暗色主题。
+<p align="center">
+  <img src="docs/assets/code-atlas-data-flow.svg" width="100%" alt="Code Atlas data-flow view tracing inputs, transformations, state writes, side effects, and outputs" />
+</p>
 
-项目导入、静态分析和项目记忆默认保存在本机；只有用户主动触发 AI 功能时，相关代码上下文才会发送给所配置的模型服务。
+## Capabilities
 
-## 快速开始
+- Import a local directory, local ZIP, or GitHub repository.
+- Preserve the complete file tree and distinguish core, source, binary, sensitive, and oversized files.
+- Analyze internal references across JavaScript/TypeScript, Python, Go, Rust, Java/Kotlin, C/C++, Vue/Svelte, Shell, YAML, notebooks, and more.
+- Search dependency maps by path, symbol, responsibility, input, or output; trace direct/full chains, cycles, and isolated files.
+- Explore classes, functions, methods, and cross-file calls at project or current-file scope.
+- Follow function parameters through transformations, state writes, side effects, and returns, with a source line retained on every data node.
+- Generate file roles, symbol contracts, file explanations, and a project-specific reading route with the selected model.
+- Keep per-file AI conversations and restore their context.
+- Generate prerequisites, simulate selected code, and visualize common tensor/shape transformations.
+- Persist project structure, AI analysis, open files, and conversations in browser IndexedDB until explicitly deleted.
+- Switch between Chinese/English and complete light/dark themes.
 
-环境要求：
+Project imports, static analysis, and project memory stay local by default. Code context is sent only when an AI action is explicitly requested.
+
+## Quick start
+
+Requirements:
 
 - Node.js 20.12+
 - npm
-- Git（用于 GitHub 仓库读取）
-- Codex 订阅模式需要本机可用的 Codex CLI
+- Git for GitHub repository reads
+- A working Codex CLI for the Codex subscription connection
 
 ```bash
 cd code-atlas
@@ -46,93 +56,98 @@ cp .env.example .env
 npm run dev
 ```
 
-浏览器打开 [http://localhost:5173](http://localhost:5173)。Vite 会把 `/api` 请求代理到 [http://localhost:3001](http://localhost:3001)。
+Open [http://localhost:5173](http://localhost:5173). Vite proxies `/api` to [http://localhost:3001](http://localhost:3001).
 
-使用本机 ChatGPT/Codex 登录态时：
+For a local ChatGPT/Codex session:
 
 ```bash
 npx codex login
 npm run dev
 ```
 
-也可以在 Code Atlas 的“模型设置”中连接 OpenAI API 或实现 Responses / Chat Completions 协议的兼容服务。
+The model settings also support the OpenAI API and compatible Responses / Chat Completions services.
 
-## 项目结构
+## Project layout
 
 ```text
 code-atlas/
-├── src/                    # React 客户端
-│   ├── components/         # 工作台、图谱、编辑器、导览和设置界面
-│   ├── hooks/              # 项目状态、加载和交互编排
-│   ├── lib/                # 浏览器缓存、导入、搜索和图谱工具
-│   └── styles/             # 按产品界面拆分的样式
+├── src/                    # React client
+│   ├── components/         # Workspace, graphs, editor, guide, and settings
+│   ├── hooks/              # Project state, loading, and interaction orchestration
+│   ├── lib/                # Browser cache, import, search, and graph utilities
+│   └── styles/             # Product-surface styles
 ├── server/
-│   ├── app.js              # Express 应用与唯一 API 注册入口
-│   ├── index.js            # 进程启动入口
-│   ├── routes/             # 项目、文件、AI、配置 API
-│   └── lib/                # Provider、GitHub、缓存和分析服务
-├── shared/analysis/        # 浏览器与服务端共用的纯静态分析
-├── public/                 # 品牌图标和 Web 元数据
-├── data/                   # 本机运行时配置与 AI 缓存（不提交）
-└── docs/ARCHITECTURE.md    # 模块边界与数据流
+│   ├── app.js              # Express application and API composition root
+│   ├── index.js            # Process entry point
+│   ├── routes/             # Project, file, AI, and configuration endpoints
+│   └── lib/                # Providers, GitHub access, cache, and analysis services
+├── shared/analysis/        # Pure analysis shared by browser and server
+├── public/                 # Brand assets and web metadata
+├── data/                   # Local runtime configuration/cache (ignored)
+└── docs/ARCHITECTURE.md    # Module boundaries and data flow
 ```
 
-详细边界见 [架构说明](docs/ARCHITECTURE.md)。
+See [the architecture guide](docs/ARCHITECTURE.md) for the detailed boundaries.
 
-## 常用命令
+## Commands
 
 ```bash
-npm run dev          # 同时启动 React 与 Express
-npm run dev:client   # 只启动 Vite
-npm run dev:server   # 只启动 Express
-npm test             # Node 测试
-npm run build        # 生产构建
-npm run check        # 测试 + 生产构建
-npm start            # 用 Express 提供生产构建
+npm run dev          # Start React and Express
+npm run dev:client   # Start Vite only
+npm run dev:server   # Start Express only
+npm test             # Run Node tests
+npm run build        # Build the production client
+npm run check        # Test and build
+npm start            # Serve the production build with Express
 ```
 
-## 配置
+## Configuration
 
-从模板创建本机配置：
+Create local configuration from the template:
 
 ```bash
 cp .env.example .env
 ```
 
-主要环境变量：
+Important variables:
 
-| 变量 | 默认值 | 用途 |
+| Variable | Default | Purpose |
 |---|---|---|
-| `AI_PROVIDER` | `codex` | `codex`、`openai` 或 `compatible` |
-| `AI_BASE_URL` | Provider 默认值 | API 根地址 |
-| `AI_API_KEY` | 空 | OpenAI / compatible 模式密钥 |
-| `AI_MODEL` | 空 | API 模型；留空使用 Provider 默认值 |
-| `AI_API_PROTOCOL` | 自动 | `responses` 或 `chat-completions` |
-| `CODEX_MODEL` | 空 | Codex 模型；留空使用订阅默认值 |
-| `CODEX_REASONING_EFFORT` | `low` | Codex 推理强度 |
-| `CODEX_WORKSPACE_ROOT` | 当前目录 | Codex 调用的工作区边界 |
-| `CODEX_TIMEOUT_MS` | `180000` | 单次 Codex 调用超时 |
-| `AI_CORE_SELECTION` | `false` | 是否用 AI 再校验核心文件 |
-| `PORT` | `3001` | Express 端口 |
-| `CACHE_STORAGE` | `file` | `file` 持久化或 `memory` 进程内缓存 |
-| `CODE_ATLAS_DATA_DIR` | `./data` | 服务端配置和缓存目录 |
-| `GITHUB_TOKEN` | 空 | 提高 GitHub API 限额 |
-| `DEPENDENCY_MAX_FILES` | `1500` | GitHub 依赖分析文件上限 |
-| `GITHUB_MIRROR_URL` | `ghfast.top` | GitHub 归档镜像前缀；留空直连 |
+| `AI_PROVIDER` | `codex` | `codex`, `openai`, or `compatible` |
+| `AI_BASE_URL` | Provider default | API root URL |
+| `AI_API_KEY` | empty | OpenAI / compatible API key |
+| `AI_MODEL` | empty | API model; empty uses the provider default |
+| `AI_API_PROTOCOL` | automatic | `responses` or `chat-completions` |
+| `CODEX_MODEL` | empty | Codex model; empty uses the subscription default |
+| `CODEX_REASONING_EFFORT` | `low` | Codex reasoning effort |
+| `CODEX_WORKSPACE_ROOT` | current directory | Codex workspace boundary |
+| `CODEX_TIMEOUT_MS` | `180000` | Per-call Codex timeout |
+| `AI_CORE_SELECTION` | `false` | Ask AI to validate core-file selection |
+| `AI_AUTO_FILE_OVERVIEW` | `true` | Generate file roles automatically after Standard imports; can be disabled in model settings |
+| `PORT` | `3001` | Express port |
+| `CACHE_STORAGE` | `file` | Persistent `file` or process-only `memory` cache |
+| `CODE_ATLAS_DATA_DIR` | `./data` | Server configuration and cache directory |
+| `GITHUB_TOKEN` | empty | Raise GitHub API limits |
+| `DEPENDENCY_MAX_FILES` | `1500` | GitHub dependency-analysis file limit |
+| `GITHUB_MIRROR_URL` | `ghfast.top` | GitHub archive mirror prefix; empty connects directly |
 
-`.env`、`data/`、`node_modules/`、`dist/` 和本地日志均已忽略。`data/config.json` 可能包含 API Key 或 GitHub Token，不应提交或分发。
+`.env`, `data/`, `node_modules/`, `dist/`, and logs are ignored. `data/config.json` may contain an API key or GitHub token and must not be committed or distributed.
 
-## 容器运行
+## Containers
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 
-容器在 [http://localhost:3001](http://localhost:3001) 提供前端和 API，运行数据写入宿主机 `data/`。Codex 订阅模式依赖本机登录态；容器部署通常使用 OpenAI 或 compatible API 配置。
+The container serves the client and API at [http://localhost:3001](http://localhost:3001) and writes runtime state to the host `data/` directory. Container deployments normally use OpenAI or compatible API credentials because the Codex subscription mode depends on a local login session.
 
-## 导入限制
+## Import limits
 
-本地导入默认跳过密钥、依赖目录和构建产物。当前安全上限为 3000 个项目文件、单个文本文件 400 KB、文本总量 6 MB、ZIP 25 MB。ZIP 路径穿越和项目根目录外路径会被拒绝。
+Local imports skip secrets, dependency folders, and build output by default. Current limits are 3,000 project files, 400 KB per text file, 6 MB total text, and 25 MB per ZIP. ZIP traversal and paths outside the project root are rejected.
 
-静态分析不会执行导入项目。运行时反射、动态加载和复杂构建别名可能显示为未解析引用。
+Static analysis never executes the imported project. Runtime reflection, dynamic loading, and complex build aliases can remain unresolved.
+
+## License
+
+[MIT](LICENSE)

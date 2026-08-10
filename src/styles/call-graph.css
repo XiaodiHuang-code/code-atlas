@@ -242,6 +242,125 @@ html[data-theme="light"] .call-flow-node-file {
   border-color: rgba(251, 191, 36, 0.22);
 }
 
+.call-flow-view-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding: 2px;
+  border: 1px solid #343a36;
+  border-radius: 8px;
+  background: #151715;
+}
+
+.call-flow-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 4px 8px;
+  border: 0 !important;
+  border-radius: 6px;
+  color: #777f79 !important;
+  background: transparent !important;
+  font-size: 0.67rem;
+  cursor: pointer;
+}
+
+.call-flow-view-toggle button.active {
+  color: #d4e2d7 !important;
+  background: #29342c !important;
+  box-shadow: inset 0 0 0 1px rgba(108, 164, 125, 0.28);
+}
+
+.data-flow-stage {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  cursor: default;
+  touch-action: pan-x pan-y;
+}
+
+.data-flow-svg { display: block; min-width: 100%; }
+
+.data-flow-edge path {
+  fill: none;
+  stroke: #557c61;
+  stroke-width: 1.4;
+  opacity: 0.68;
+}
+
+.data-flow-edge.edge-argument path { stroke-dasharray: 5 3; }
+.data-flow-edge.edge-returns path { stroke: #9b7bc4; }
+.data-flow-edge text { fill: #77867b; font-size: 8px; font-family: 'Fira Code', 'Consolas', monospace; }
+
+.data-flow-node { cursor: pointer; outline: none; }
+.data-flow-node rect { fill: #191d1a; stroke: #536159; stroke-width: 1.2; }
+.data-flow-node:hover rect,
+.data-flow-node:focus rect { stroke-width: 2; filter: drop-shadow(0 0 6px rgba(108, 164, 125, 0.25)); }
+.data-flow-node.kind-input rect { fill: #17212a; stroke: #5d86a5; }
+.data-flow-node.kind-transform rect { fill: #1b211d; stroke: #66816d; }
+.data-flow-node.kind-state rect { fill: #252118; stroke: #a78b4d; }
+.data-flow-node.kind-effect rect { fill: #281b1b; stroke: #a36060; }
+.data-flow-node.kind-output rect { fill: #211b29; stroke: #8d68a9; }
+.data-flow-node-kind { fill: #829188; font-size: 8px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.data-flow-node-label { fill: #e0e5e1; font-size: 11px; font-weight: 650; }
+.data-flow-node-operation { fill: #8d9790; font-size: 8.5px; font-family: 'Fira Code', 'Consolas', monospace; }
+.data-flow-node-line { fill: #657068; font-size: 8px; font-family: 'Fira Code', 'Consolas', monospace; }
+
+.data-flow-legend {
+  position: sticky;
+  left: 14px;
+  bottom: 12px;
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 10px;
+  margin: -38px 14px 12px;
+  padding: 7px 10px;
+  border: 1px solid #303732;
+  border-radius: 8px;
+  color: #949c96;
+  background: rgba(18, 20, 18, 0.9);
+  backdrop-filter: blur(8px);
+  font-size: 0.61rem;
+}
+
+.data-flow-legend span,
+.data-flow-counts span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.data-flow-legend i,
+.data-flow-counts i { width: 7px; height: 7px; border-radius: 2px; background: #66816d; }
+.data-flow-legend .kind-input i, .data-flow-counts .kind-input i { background: #5d86a5; }
+.data-flow-legend .kind-state i, .data-flow-counts .kind-state i { background: #a78b4d; }
+.data-flow-legend .kind-effect i, .data-flow-counts .kind-effect i { background: #a36060; }
+.data-flow-legend .kind-output i, .data-flow-counts .kind-output i { background: #8d68a9; }
+.data-flow-legend small { padding-left: 8px; border-left: 1px solid #343a36; color: #6f7771; }
+.data-flow-empty span { max-width: 320px; color: #656b67; font-size: 0.67rem; line-height: 1.5; text-align: center; }
+
+.data-flow-summary { display: grid; gap: 8px; }
+.data-flow-counts { display: flex; flex-wrap: wrap; gap: 6px 9px; color: #939b95; font-size: 0.63rem; }
+.data-flow-open {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 9px;
+  border: 1px solid #405347;
+  border-radius: 7px;
+  color: #bdd0c2;
+  background: #202a23;
+  cursor: pointer;
+  font-size: 0.66rem;
+}
+
+.data-flow-open:hover { border-color: #6c8b75; background: #27352b; }
+
+html[data-theme="light"] .call-flow-view-toggle { border-color: #cfd6d0; background: #f3f5f3; }
+html[data-theme="light"] .call-flow-view-toggle button.active { color: #315f46 !important; background: #dfeae2 !important; }
+html[data-theme="light"] .data-flow-node rect { fill: #fff; }
+html[data-theme="light"] .data-flow-node-label { fill: #30342f; }
+html[data-theme="light"] .data-flow-node-kind,
+html[data-theme="light"] .data-flow-node-operation { fill: #68736b; }
+html[data-theme="light"] .data-flow-legend { color: #5f6961; border-color: #ccd4ce; background: rgba(250, 252, 250, 0.92); }
+
 @media (max-width: 768px) {
   .call-flow-graph.maximized .fog-workspace {
     height: calc(100% - 108px);
